@@ -1,0 +1,3 @@
+/* Shared media queries. postcss-global-data makes these visible to every CSS file. */
+@custom-media --landscape (orientation: landscape) and (max-height: 500px);
+@custom-media --dark (prefers-color-scheme: dark);
