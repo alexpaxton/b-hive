@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from 'react';
+import { addSticky, deleteSticky, listStickies, moveSticky } from '../db/db';
+import { useStickies } from '../db/useStickies';
+import { useNavigation } from '../navigation';
+import { hiveConfig } from './config';
+import type { Rect } from './grid';
+import s from './Hive.module.css';
+import { HiveScene, type HiveCallbacks } from './HiveScene';
+
+export function HiveScreen() {
+  const { pop } = useNavigation();
+  const boardRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<HiveScene | null>(null);
+  const stickies = useStickies();
+  const [backBox, setBackBox] = useState<Rect | null>(null);
+
+  useEffect(() => {
+    const board = boardRef.current;
+    if (!board) return;
+
+    // After a failed save, read the database again so the board shows what is stored.
+    const resync = async <T,>(work: Promise<T>): Promise<T> => {
+      try {
+        return await work;
+      } catch (error) {
+        sceneRef.current?.setStickies(await listStickies());
+        throw error;
+      }
+    };
+    const callbacks: HiveCallbacks = {
+      onCreate: (cell) => resync(addSticky(cell.q, cell.r)),
+      onMove: (id, cell) => resync(moveSticky(id, cell.q, cell.r)),
+      onDelete: (id) => resync(deleteSticky(id)),
+      onLayout: ({ back }) => {
+        setBackBox(back);
+      },
+    };
+
+    const scene = new HiveScene(board, hiveConfig, callbacks);
+    sceneRef.current = scene;
+    scene.init().catch((error: unknown) => {
+      console.error('Could not start the hive renderer', error);
+    });
+    return () => {
+      scene.destroy();
+      sceneRef.current = null;
+    };
+  }, []);
+
+  // Runs after the effect above, also on mount, so a new scene gets the current stickies.
+  useEffect(() => {
+    if (stickies) sceneRef.current?.setStickies(stickies);
+  }, [stickies]);
+
+  return (
+    <div ref={boardRef} className={s.board} role="application" aria-label="Hive board">
+      {backBox && (
+        <button
+          type="button"
+          className={s.back}
+          aria-label="Back"
+          style={{
+            left: backBox.x,
+            top: backBox.y,
+            width: backBox.width,
+            height: backBox.height,
+          }}
+          onPointerDown={() => {
+            sceneRef.current?.pressBack(true);
+          }}
+          onPointerUp={() => {
+            sceneRef.current?.pressBack(false);
+          }}
+          onPointerLeave={() => {
+            sceneRef.current?.pressBack(false);
+          }}
+          onPointerCancel={() => {
+            sceneRef.current?.pressBack(false);
+          }}
+          onClick={pop}
+        />
+      )}
+    </div>
+  );
+}
