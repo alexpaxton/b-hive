@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cellBox,
   cellKey,
   cellToPoint,
+  fitLayout,
   hexWidth,
   isCellInside,
   makeLayout,
@@ -106,5 +108,53 @@ describe('topLeftCell', () => {
 
   it('is undefined with no cells', () => {
     expect(topLeftCell([])).toBeUndefined();
+  });
+});
+
+describe('fitLayout', () => {
+  // About an iPhone 18 screen (402 x 874) without the safe areas and edge margins.
+  const phone: Rect = { x: 8, y: 70, width: 386, height: 762 };
+
+  function rowsOf(cells: { q: number; r: number }[]) {
+    const rows = new Map<number, number>();
+    for (const cell of [...cells, { q: 0, r: 0 }]) rows.set(cell.r, (rows.get(cell.r) ?? 0) + 1);
+    return [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, n]) => n);
+  }
+
+  it('fits every row that the height has space for', () => {
+    const rows = rowsOf(visibleCells(fitLayout(phone, 60, 6), phone));
+    expect(rows).toHaveLength(14);
+  });
+
+  it('starts with a wide row and alternates wide and narrow rows', () => {
+    for (const rect of [
+      phone,
+      { x: 0, y: 0, width: 400, height: 800 },
+      { x: 0, y: 0, width: 360, height: 700 },
+    ]) {
+      const rows = rowsOf(visibleCells(fitLayout(rect, 60, 6), rect));
+      const wide = Math.max(...rows);
+      rows.forEach((n, i) => {
+        expect(n).toBe(i % 2 === 0 ? wide : wide - 1);
+      });
+    }
+  });
+
+  it('centers the block of cells in the rect', () => {
+    const layout = fitLayout(phone, 60, 6);
+    const boxes = [...visibleCells(layout, phone), { q: 0, r: 0 }].map((c) => cellBox(layout, c));
+    const left = Math.min(...boxes.map((b) => b.x)) - phone.x;
+    const right = phone.x + phone.width - Math.max(...boxes.map((b) => b.x + b.width));
+    const top = Math.min(...boxes.map((b) => b.y)) - phone.y;
+    const bottom = phone.y + phone.height - Math.max(...boxes.map((b) => b.y + b.height));
+    expect(left).toBeCloseTo(right);
+    expect(top).toBeCloseTo(bottom);
+  });
+
+  it('puts the stack cell near the center', () => {
+    const layout = fitLayout(phone, 60, 6);
+    const p = cellToPoint(layout, { q: 0, r: 0 });
+    expect(Math.abs(p.x - (phone.x + phone.width / 2))).toBeLessThanOrEqual(layout.spacing);
+    expect(Math.abs(p.y - (phone.y + phone.height / 2))).toBeLessThanOrEqual(layout.spacing);
   });
 });

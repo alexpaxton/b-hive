@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { hiveConfig } from '../src/hive/config';
+import { cellToPoint, fitLayout, STACK_CELL } from '../src/hive/grid';
 
 type Row = [id: number, q: number, r: number];
 
@@ -43,8 +45,21 @@ test('drag stickies off the stack, swap them and delete one', async ({ page }) =
   const box = await canvas.boundingBox();
   if (!box) throw new Error('No canvas box');
 
-  // The stack is at the center of the board. The default hex is 60px high, so rows are about 50px apart.
-  const stack = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // Find the stack the same way the scene does. The test device has no safe area insets.
+  // The default hex is 60px high, so rows are about 50px apart.
+  const { hexSize, gap, edgeMargin } = hiveConfig.grid;
+  const layout = fitLayout(
+    {
+      x: edgeMargin,
+      y: edgeMargin,
+      width: box.width - 2 * edgeMargin,
+      height: box.height - 2 * edgeMargin,
+    },
+    hexSize,
+    gap,
+  );
+  const center = cellToPoint(layout, STACK_CELL);
+  const stack = { x: box.x + center.x, y: box.y + center.y };
   const up = { x: stack.x, y: stack.y - 100 };
   const down = { x: stack.x, y: stack.y + 100 };
 

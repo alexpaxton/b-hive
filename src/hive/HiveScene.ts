@@ -15,6 +15,7 @@ import {
   cellKey,
   cellBox,
   cellToPoint,
+  fitLayout,
   hexCorners,
   makeLayout,
   pointToCell,
@@ -384,8 +385,7 @@ export class HiveScene {
       width: Math.max(0, width - left - pad('padding-right') - edgeMargin),
       height: Math.max(0, height - top - pad('padding-bottom') - edgeMargin),
     };
-    const origin = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    this.layout = makeLayout(origin, hexSize, gap);
+    this.layout = fitLayout(rect, hexSize, gap);
     const cells = visibleCells(this.layout, rect);
     const back = topLeftCell(cells) ?? null;
     this.backCell = back;

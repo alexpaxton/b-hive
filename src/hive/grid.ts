@@ -56,6 +56,31 @@ export function makeLayout(origin: Point, hexSize: number, gap: number): GridLay
   return { origin, radius, spacing: radius + gap / SQRT3 };
 }
 
+/**
+ * The layout that fits the most rows and columns into the rect.
+ * The block of rows is centered in the rect and the top row is a wide row (the row type that holds more cells).
+ * Cell (0, 0) is the cell nearest the center of the rect.
+ */
+export function fitLayout(rect: Rect, hexSize: number, gap: number): GridLayout {
+  const base = makeLayout({ x: 0, y: 0 }, hexSize, gap);
+  const { radius, spacing } = base;
+  const hexW = hexWidth(radius);
+  const rowStep = spacing * 1.5;
+  const colStep = spacing * SQRT3;
+  const rows = Math.max(1, Math.floor((rect.height - 2 * radius + EPSILON) / rowStep) + 1);
+  const cols = Math.max(1, Math.floor((rect.width - hexW + EPSILON) / colStep) + 1);
+  const blockW = (cols - 1) * colStep + hexW;
+  const blockH = (rows - 1) * rowStep + 2 * radius;
+  // Put cell (0, 0) at the left end of the top row, then move the origin to the cell nearest the center.
+  const topLeft = {
+    x: rect.x + (rect.width - blockW) / 2 + hexW / 2,
+    y: rect.y + (rect.height - blockH) / 2 + radius,
+  };
+  const temp: GridLayout = { ...base, origin: topLeft };
+  const center = pointToCell(temp, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  return { ...base, origin: cellToPoint(temp, center) };
+}
+
 export function hexWidth(radius: number): number {
   return SQRT3 * radius;
 }
