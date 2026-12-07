@@ -1,6 +1,7 @@
 import { ScreenTransition } from '../gestures';
 import { useKeyboardViewport } from '../layout/useKeyboardViewport';
 import { screenKey, topScreen, useNavigation, type Screen } from '../navigation';
+import { HiveScreen } from '../hive/HiveScreen';
 import { DetailScreen } from '../screens/DetailScreen';
 import { FormScreen } from '../screens/FormScreen';
 import { ListScreen } from '../screens/ListScreen';
@@ -14,6 +15,8 @@ function renderScreen(screen: Screen) {
       return <DetailScreen itemId={screen.itemId} />;
     case 'form':
       return <FormScreen />;
+    case 'hive':
+      return <HiveScreen />;
   }
 }
 

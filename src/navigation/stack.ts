@@ -1,4 +1,5 @@
-export type Screen = { name: 'list' } | { name: 'detail'; itemId: number } | { name: 'form' };
+export type Screen =
+  { name: 'list' } | { name: 'detail'; itemId: number } | { name: 'form' } | { name: 'hive' };
 
 export type StackAction =
   { type: 'push'; screen: Screen } | { type: 'pop' } | { type: 'reset'; stack?: Screen[] };
@@ -32,6 +33,7 @@ export function isScreen(value: unknown): value is Screen {
   switch (value.name) {
     case 'list':
     case 'form':
+    case 'hive':
       return true;
     case 'detail':
       return typeof value.itemId === 'number' && Number.isInteger(value.itemId) && value.itemId > 0;

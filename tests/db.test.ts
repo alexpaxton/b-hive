@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DB_NAME, addNote, createDb, db, listNotes } from '../src/db/db';
+import {
+  DB_NAME,
+  addNote,
+  addSticky,
+  createDb,
+  db,
+  deleteSticky,
+  listNotes,
+  listStickies,
+  moveSticky,
+} from '../src/db/db';
 
 afterEach(async () => {
   await db.notes.clear();
@@ -31,5 +41,42 @@ describe('db', () => {
     const second = createDb(name);
     expect((await second.notes.toArray()).map((note) => note.text)).toEqual(['kept']);
     await second.delete();
+  });
+});
+
+describe('stickies', () => {
+  afterEach(async () => {
+    await db.stickies.clear();
+  });
+
+  it('adds a sticky at a cell', async () => {
+    const id = await addSticky(1, -2, 5);
+    expect(await db.stickies.get(id)).toEqual({ id, q: 1, r: -2, createdAt: 5 });
+  });
+
+  it('does not add a second sticky at a cell', async () => {
+    await addSticky(1, 1);
+    await expect(addSticky(1, 1)).rejects.toThrow();
+    expect(await db.stickies.count()).toBe(1);
+  });
+
+  it('moves a sticky to a free cell', async () => {
+    const id = await addSticky(1, 0);
+    await moveSticky(id, 2, 0);
+    expect(await db.stickies.get(id)).toMatchObject({ q: 2, r: 0 });
+  });
+
+  it('swaps two stickies', async () => {
+    const a = await addSticky(1, 0);
+    const b = await addSticky(2, 0);
+    await moveSticky(a, 2, 0);
+    expect(await db.stickies.get(a)).toMatchObject({ q: 2, r: 0 });
+    expect(await db.stickies.get(b)).toMatchObject({ q: 1, r: 0 });
+  });
+
+  it('deletes a sticky', async () => {
+    const id = await addSticky(1, 0);
+    await deleteSticky(id);
+    expect(await listStickies()).toEqual([]);
   });
 });
