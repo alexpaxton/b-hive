@@ -66,3 +66,10 @@ describe('parseStoredStack', () => {
     expect(parseStoredStack(JSON.stringify(stack))).toEqual(stack);
   });
 });
+
+describe('hive screen', () => {
+  it('is a valid stored screen', () => {
+    const stack: Screen[] = [list, { name: 'hive' }];
+    expect(parseStoredStack(JSON.stringify(stack))).toEqual(stack);
+  });
+});

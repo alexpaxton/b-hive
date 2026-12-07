@@ -27,15 +27,26 @@ export function ListScreen() {
       <NavBar
         title="Items"
         trailing={
-          <button
-            type="button"
-            className={s.barButton}
-            onClick={() => {
-              push({ name: 'form' });
-            }}
-          >
-            New note
-          </button>
+          <>
+            <button
+              type="button"
+              className={s.barButton}
+              onClick={() => {
+                push({ name: 'hive' });
+              }}
+            >
+              Hive
+            </button>
+            <button
+              type="button"
+              className={s.barButton}
+              onClick={() => {
+                push({ name: 'form' });
+              }}
+            >
+              New note
+            </button>
+          </>
         }
       />
       <main ref={contentRef} className={s.content}>
