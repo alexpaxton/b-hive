@@ -13,6 +13,7 @@ export function HiveScreen() {
   const sceneRef = useRef<HiveScene | null>(null);
   const stickies = useStickies();
   const [backBox, setBackBox] = useState<Rect | null>(null);
+  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     const board = boardRef.current;
@@ -34,6 +35,7 @@ export function HiveScreen() {
       onLayout: ({ back }) => {
         setBackBox(back);
       },
+      onFocus: setFocused,
     };
 
     const scene = new HiveScene(board, hiveConfig, callbacks);
@@ -54,7 +56,8 @@ export function HiveScreen() {
 
   return (
     <div ref={boardRef} className={s.board} role="application" aria-label="Hive board">
-      {backBox && (
+      {/* While a sticky is in focus, a tap on the back hex ends the focus, so the button is removed. */}
+      {backBox && !focused && (
         <button
           type="button"
           className={s.back}

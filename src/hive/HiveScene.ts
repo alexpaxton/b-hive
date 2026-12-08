@@ -15,8 +15,10 @@ import {
   cellKey,
   cellBox,
   cellToPoint,
+  distance,
   fitLayout,
   hexCorners,
+  hexWidth,
   makeLayout,
   pointToCell,
   sameCell,
@@ -46,6 +48,8 @@ export interface HiveCallbacks {
   onDelete: (id: number) => Promise<void>;
   /** The layout changed. back is the box of the back button hex, in board pixels. */
   onLayout: (layout: { back: Rect | null }) => void;
+  /** A sticky came into focus (true) or the focus ended (false). */
+  onFocus: (focused: boolean) => void;
 }
 
 /** Longest time step for one frame, in seconds. Stops a jump after the app was in the background. */
@@ -77,6 +81,8 @@ class StickyView {
   readonly alpha: Spring;
   readonly lift: Spring;
   readonly tilt: Spring;
+  /** 1 while this sticky is in focus. */
+  readonly focus: Spring;
   /** Database id. Null until a new sticky is saved. */
   id: number | null;
   /** The cell this sticky is at, or goes to. Null while it goes into the stack. */
@@ -104,6 +110,7 @@ class StickyView {
     this.alpha = new Spring(1, effect);
     this.lift = new Spring(0, effect);
     this.tilt = new Spring(0, tilt);
+    this.focus = new Spring(0, config.springs.focus);
   }
 
   setDrawing(drawing: Drawing): void {
@@ -124,23 +131,39 @@ class StickyView {
   /** Moves the springs. Returns true while something still moves. */
   step(dt: number): boolean {
     let moving = false;
-    for (const spring of [this.x, this.y, this.scale, this.alpha, this.lift, this.tilt]) {
+    for (const spring of [
+      this.x,
+      this.y,
+      this.scale,
+      this.alpha,
+      this.lift,
+      this.tilt,
+      this.focus,
+    ]) {
       if (spring.step(dt)) moving = true;
     }
     return moving;
   }
 
-  apply(config: HiveConfig, color: number): void {
-    const s = config.sticky;
+  /** at is the screen position. focusScale is the scale of this hex when fully in focus. */
+  apply(config: HiveConfig, color: number, at: Point, focusScale: number): void {
     const lift = this.lift.value;
-    this.container.position.set(this.x.value, this.y.value);
-    this.container.scale.set(this.scale.value * lerp(1, s.liftScale, lift));
+    this.container.position.set(at.x, at.y);
+    this.container.scale.set(this.displayScale(config, focusScale));
     this.container.skew.x = this.tilt.value;
     this.container.alpha = clamp(this.alpha.value, 0, 1);
     // No shadow at rest. The full shadow shows only while lifted.
     this.shadow.alpha = clamp(lift, 0, 1);
     this.shadow.visible = this.shadow.alpha > 0.001;
     this.shadow.tint = color;
+  }
+
+  displayScale(config: HiveConfig, focusScale: number): number {
+    return (
+      this.scale.value *
+      lerp(1, config.sticky.liftScale, this.lift.value) *
+      lerp(1, focusScale, this.focus.value)
+    );
   }
 }
 
@@ -157,6 +180,20 @@ interface DragState {
   /** Last pointer position. It decides the drop target. */
   lastPoint: Point;
   lastTime: number;
+  startPoint: Point;
+  startTime: number;
+  /**
+   * False until the press moves past the tap slop or is held past the tap time.
+   * Until then the drag effects (ghost, stack X, cell fill) stay off, and a release is a tap.
+   */
+  armed: boolean;
+}
+
+/** A press while a sticky is in focus. It is a tap or a swipe, never a drag. */
+interface PressState {
+  pointerId: number;
+  start: Point;
+  startTime: number;
 }
 
 /** Draws the hive with Pixi and handles dragging. React only creates it, feeds it data and destroys it. */
@@ -186,6 +223,11 @@ export class HiveScene {
   private readonly stackTurn: Spring;
   private readonly cellFill: Spring;
   private readonly backPress: Spring;
+  /** 0 is the normal grid. 1 is the grid spread out around the focused sticky. */
+  private readonly zoom: Spring;
+  /** The grid point (in normal layout px) that moves to the focus center. */
+  private readonly anchorX: Spring;
+  private readonly anchorY: Spring;
 
   private layout: GridLayout = makeLayout({ x: 0, y: 0 }, 60, 0);
   private cells: Cell[] = [];
@@ -195,6 +237,15 @@ export class HiveScene {
   private views = new Map<number, StickyView>();
   private nextUid = 1;
   private drag: DragState | null = null;
+  private press: PressState | null = null;
+  /** uid of the sticky in focus. */
+  private focusedUid: number | null = null;
+  /** Scale of the focused hex at full zoom. */
+  private focusScale = 1;
+  /** Scale of the space between cell centers at full zoom. */
+  private focusSpread = 1;
+  /** Screen point where the focused hex sits. */
+  private focusCenter: Point = { x: 0, y: 0 };
   private drawing: Drawing | null = null;
   private colors: HiveColors;
   private dark: MediaQueryList;
@@ -216,6 +267,10 @@ export class HiveScene {
     this.stackTurn = new Spring(0, effect);
     this.cellFill = new Spring(0, effect);
     this.backPress = new Spring(0, effect);
+    const { focus } = config.springs;
+    this.zoom = new Spring(0, focus);
+    this.anchorX = new Spring(0, focus);
+    this.anchorY = new Spring(0, focus);
   }
 
   /** Shows the back button as pressed or not. */
@@ -333,11 +388,17 @@ export class HiveScene {
     const view = new StickyView(this.nextUid++, id, cell, at, this.drawing, this.config);
     this.views.set(view.uid, view);
     this.stickyLayer.addChild(view.container);
-    view.apply(this.config, this.colors.shadow);
+    this.applyView(view);
     return view;
   }
 
+  private applyView(view: StickyView): void {
+    const at = this.project({ x: view.x.value, y: view.y.value });
+    view.apply(this.config, this.colors.shadow, at, this.focusScale);
+  }
+
   private removeView(view: StickyView, to: Point): void {
+    if (view.uid === this.focusedUid) this.unfocus();
     view.removing = true;
     view.cell = null;
     view.moveTo(to);
@@ -392,14 +453,51 @@ export class HiveScene {
     this.cells = back ? cells.filter((cell) => !sameCell(cell, back)) : cells;
     this.cellKeys = new Set(this.cells.map(cellKey));
     this.callbacks.onLayout({ back: back ? cellBox(this.layout, back) : null });
+    this.updateFocusGeometry(width, rect);
 
     this.redraw();
     if (this.drag) this.cancelDrag();
     for (const view of this.views.values()) {
       if (view.cell) view.jumpTo(cellToPoint(this.layout, view.cell));
     }
+    const focused = this.focusedView();
+    if (focused) {
+      this.anchorX.set(focused.x.value);
+      this.anchorY.set(focused.y.value);
+    }
     this.refreshVisibility();
     this.wake();
+  }
+
+  /**
+   * The focused hex grows until it is sideMargin from the left and right screen edges.
+   * The space between cell centers grows just enough that the big hex and a normal neighbor keep the normal gap.
+   */
+  private updateFocusGeometry(width: number, rect: Rect): void {
+    const { radius, spacing } = this.layout;
+    const { sideMargin } = this.config.focus;
+    this.focusScale = Math.max(1, (width - 2 * sideMargin) / hexWidth(radius));
+    const bigRadius = radius * this.focusScale;
+    // Neighbor centers are spacing * sqrt3 apart. The gap is that minus the two apothems (radius * sqrt3 / 2).
+    // spacing - radius keeps the normal gap.
+    const spacingNeeded = (bigRadius + radius) / 2 + (spacing - radius);
+    this.focusSpread = spacingNeeded / spacing;
+    this.focusCenter = { x: width / 2, y: rect.y + rect.height / 2 };
+  }
+
+  /**
+   * Normal layout px to screen px. At zoom 0 it changes nothing.
+   * At zoom 1 the anchor goes to the focus center and the distances from it grow by focusSpread.
+   */
+  private project(p: Point): Point {
+    const z = this.zoom.value;
+    if (z === 0) return p;
+    const k = this.focusSpread;
+    const c = this.focusCenter;
+    return {
+      x: lerp(p.x, c.x + k * (p.x - this.anchorX.value), z),
+      y: lerp(p.y, c.y + k * (p.y - this.anchorY.value), z),
+    };
   }
 
   private redraw(): void {
@@ -450,7 +548,6 @@ export class HiveScene {
       .roundRect(-w / 2, -l / 2, w, l, barRadius * unit)
       .roundRect(-l / 2, -w / 2, l, w, barRadius * unit)
       .fill(0xffffff);
-    this.stack.position.copyFrom(this.stackPoint);
 
     // The back button: a hex with a chevron.
     this.backBase.clear().roundShape(rounded, cornerRadius).fill(c.buttonFill);
@@ -458,12 +555,20 @@ export class HiveScene {
     this.backIcon.scale.set(unit);
     this.backIcon.position.set(-icons.designRadius * unit, -icons.designRadius * unit);
     this.backButton.visible = this.backCell !== null;
-    if (this.backCell) this.backButton.position.copyFrom(cellToPoint(this.layout, this.backCell));
+    this.placeButtons();
 
     if (old) {
       old.body.destroy();
       old.cell.destroy();
       old.shadow.destroy(true);
+    }
+  }
+
+  /** Puts the stack and the back button at their cells, through the focus zoom. */
+  private placeButtons(): void {
+    this.stack.position.copyFrom(this.project(this.stackPoint));
+    if (this.backCell) {
+      this.backButton.position.copyFrom(this.project(cellToPoint(this.layout, this.backCell)));
     }
   }
 
@@ -476,6 +581,23 @@ export class HiveScene {
   private readonly update = (ticker: Ticker): void => {
     const dt = Math.min(ticker.deltaMS / 1000, MAX_DT);
     let moving = this.drag !== null;
+    if (
+      this.drag &&
+      !this.drag.armed &&
+      performance.now() - this.drag.startTime > this.config.press.tapMaxMs
+    ) {
+      this.armDrag();
+    }
+
+    const focused = this.focusedView();
+    if (focused) {
+      // The focused sticky can move if the database changes. The zoom follows it.
+      this.anchorX.target = focused.x.target;
+      this.anchorY.target = focused.y.target;
+    }
+    for (const spring of [this.zoom, this.anchorX, this.anchorY]) {
+      if (spring.step(dt)) moving = true;
+    }
 
     for (const view of [...this.views.values()]) {
       if (view.step(dt)) moving = true;
@@ -484,9 +606,9 @@ export class HiveScene {
         view.container.destroy({ children: true });
         continue;
       }
-      view.apply(this.config, this.colors.shadow);
-      // Moving stickies draw over still ones.
-      view.container.zIndex = view.x.atRest && view.y.atRest ? 0 : 1;
+      this.applyView(view);
+      // The focused sticky draws over all. Moving stickies draw over still ones.
+      view.container.zIndex = view.focus.value > 0.001 ? 2 : view.x.atRest && view.y.atRest ? 0 : 1;
     }
 
     for (const spring of [
@@ -512,6 +634,7 @@ export class HiveScene {
     this.stackIcon.rotation = (this.stackTurn.value * Math.PI) / 4;
     this.stackIcon.tint = mixColor(this.colors.buttonIcon, this.colors.buttonFill, danger);
     this.backButton.scale.set(lerp(1, this.config.backButton.pressScale, this.backPress.value));
+    this.placeButtons();
 
     if (!moving) ticker.stop();
   };
@@ -561,8 +684,15 @@ export class HiveScene {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.drag || !event.isPrimary) return;
+    if (this.drag || this.press || !event.isPrimary) return;
     const point = this.localPoint(event);
+    // While a sticky is in focus, or the zoom still goes back, a press is a tap or a swipe. It never drags.
+    if (this.focusedUid !== null || this.zoom.value > 0.01) {
+      event.preventDefault();
+      this.app.canvas.setPointerCapture(event.pointerId);
+      this.press = { pointerId: event.pointerId, start: point, startTime: event.timeStamp };
+      return;
+    }
     let view: StickyView | undefined;
     let origin: Cell | null = null;
     const cell = pointToCell(this.layout, point);
@@ -594,12 +724,26 @@ export class HiveScene {
       swapPreview: null,
       lastPoint: point,
       lastTime: event.timeStamp,
+      startPoint: point,
+      startTime: event.timeStamp,
+      armed: false,
     };
+    // A new sticky from the stack cannot be a tap.
+    if (!origin) this.armDrag();
+    else this.updateTarget();
+    this.wake();
+  };
+
+  /** The press is a drag: show the drag effects. */
+  private armDrag(): void {
+    const drag = this.drag;
+    if (!drag || drag.armed) return;
+    drag.armed = true;
     this.stackTurn.target = 1;
     this.cellFill.target = 1;
     this.updateTarget();
     this.wake();
-  };
+  }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     const drag = this.drag;
@@ -618,21 +762,110 @@ export class HiveScene {
     drag.lastPoint = point;
     drag.lastTime = event.timeStamp;
 
-    this.updateTarget();
+    if (!drag.armed && distance(point, drag.startPoint) > this.config.press.tapSlop) {
+      this.armDrag();
+    } else {
+      this.updateTarget();
+    }
     this.wake();
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (this.drag?.pointerId !== event.pointerId) return;
-    this.drag.lastPoint = this.localPoint(event);
+    if (this.press?.pointerId === event.pointerId) {
+      this.endPress(event);
+      return;
+    }
+    const drag = this.drag;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (!drag.armed && drag.origin) {
+      // A tap on a sticky: put it back and focus on it.
+      const { view, origin } = drag;
+      this.endDrag();
+      view.moveTo(cellToPoint(this.layout, origin));
+      this.focusOn(view);
+      return;
+    }
+    drag.lastPoint = this.localPoint(event);
     this.updateTarget();
-    this.drop(this.drag.target);
+    this.drop(drag.target);
   };
 
   private readonly onPointerCancel = (event: PointerEvent): void => {
+    if (this.press?.pointerId === event.pointerId) {
+      this.press = null;
+      return;
+    }
     if (this.drag?.pointerId !== event.pointerId) return;
     this.cancelDrag();
   };
+
+  /** End of a press while in focus. A swipe up or a tap off the stickies ends the focus. A tap on a sticky focuses it. */
+  private endPress(event: PointerEvent): void {
+    const press = this.press;
+    if (!press) return;
+    this.press = null;
+    if (this.app.canvas.hasPointerCapture(press.pointerId)) {
+      this.app.canvas.releasePointerCapture(press.pointerId);
+    }
+    const point = this.localPoint(event);
+    const dx = point.x - press.start.x;
+    const dy = point.y - press.start.y;
+    if (-dy > this.config.focus.swipeDistance && Math.abs(dy) > Math.abs(dx)) {
+      this.unfocus();
+      return;
+    }
+    const { tapSlop, tapMaxMs } = this.config.press;
+    if (Math.hypot(dx, dy) > tapSlop || event.timeStamp - press.startTime > tapMaxMs) return;
+    const view = this.stickyAt(point);
+    if (view) this.focusOn(view);
+    else this.unfocus();
+  }
+
+  /** The sticky drawn under a screen point, if any. */
+  private stickyAt(point: Point): StickyView | undefined {
+    let best: StickyView | undefined;
+    for (const view of this.views.values()) {
+      if (view.removing || view.id === null || !view.cell || !view.container.visible) continue;
+      const center = this.project({ x: view.x.value, y: view.y.value });
+      const radius = this.layout.radius * view.displayScale(this.config, this.focusScale);
+      if (!insideHex(point, center, radius)) continue;
+      if (!best || view.container.zIndex > best.container.zIndex) best = view;
+    }
+    return best;
+  }
+
+  // Focus
+
+  private focusedView(): StickyView | undefined {
+    return this.focusedUid === null ? undefined : this.views.get(this.focusedUid);
+  }
+
+  private focusOn(view: StickyView): void {
+    if (view.uid === this.focusedUid) return;
+    const wasFocused = this.focusedUid !== null;
+    const previous = this.focusedView();
+    if (previous) previous.focus.target = 0;
+    this.focusedUid = view.uid;
+    view.focus.target = 1;
+    // From the normal grid, zoom in on the sticky. From another focus, slide over to it.
+    if (this.zoom.value < 0.01) {
+      this.anchorX.set(view.x.target);
+      this.anchorY.set(view.y.target);
+    }
+    this.zoom.target = 1;
+    if (!wasFocused) this.callbacks.onFocus(true);
+    this.wake();
+  }
+
+  private unfocus(): void {
+    if (this.focusedUid === null) return;
+    const view = this.focusedView();
+    if (view) view.focus.target = 0;
+    this.focusedUid = null;
+    this.zoom.target = 0;
+    this.callbacks.onFocus(false);
+    this.wake();
+  }
 
   /** Finds where the sticky would go and shows it with the ghost, the swap preview and the stack. */
   private updateTarget(): void {
@@ -649,7 +882,7 @@ export class HiveScene {
     drag.target = target;
 
     // Ghost on the target cell.
-    if (target.kind === 'cell' || target.kind === 'swap') {
+    if (drag.armed && (target.kind === 'cell' || target.kind === 'swap')) {
       const p = cellToPoint(this.layout, target.cell);
       if (this.ghostAlpha.value < 0.01) {
         this.ghostX.set(p.x);
@@ -796,6 +1029,13 @@ function makeShadowTexture(corners: Point[], cornerRadius: number, config: HiveC
     }
   }
   return new Texture({ source: new CanvasSource({ resource: canvas, resolution: dpr }) });
+}
+
+/** True when the point is inside the pointy-top hex. */
+function insideHex(point: Point, center: Point, radius: number): boolean {
+  const dx = Math.abs(point.x - center.x);
+  const dy = Math.abs(point.y - center.y);
+  return dx <= (radius * Math.sqrt(3)) / 2 && dy <= radius - dx / Math.sqrt(3);
 }
 
 /** Adds a hex with round corners (circular arcs, as Pixi roundShape draws) to the path. */

@@ -37,7 +37,8 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-test('drag stickies off the stack, swap them and delete one', async ({ page }) => {
+/** Opens the hive and gives the stack center in page px. */
+async function openHive(page: Page) {
   await page.goto('./');
   await page.getByRole('button', { name: 'Hive' }).click();
   const canvas = page.getByTestId('hive-canvas');
@@ -59,7 +60,11 @@ test('drag stickies off the stack, swap them and delete one', async ({ page }) =
     gap,
   );
   const center = cellToPoint(layout, STACK_CELL);
-  const stack = { x: box.x + center.x, y: box.y + center.y };
+  return { x: box.x + center.x, y: box.y + center.y };
+}
+
+test('drag stickies off the stack, swap them and delete one', async ({ page }) => {
+  const stack = await openHive(page);
   const up = { x: stack.x, y: stack.y - 100 };
   const down = { x: stack.x, y: stack.y + 100 };
 
@@ -90,4 +95,36 @@ test('the back hex goes back to the list', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Hive' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Items' })).toBeVisible();
+});
+
+test('tap a sticky to focus on it, tap the background or swipe up to end the focus', async ({
+  page,
+}) => {
+  const stack = await openHive(page);
+  const sticky = { x: stack.x, y: stack.y - 100 };
+  await drag(page, stack, sticky);
+  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  const before = await readStickies(page);
+  const back = page.getByRole('button', { name: 'Back' });
+  await expect(back).toBeVisible();
+
+  // A tap focuses the sticky and does not move it. The back button goes away while in focus.
+  await page.waitForTimeout(500);
+  await page.mouse.click(sticky.x, sticky.y);
+  await expect(back).toHaveCount(0);
+  expect(await readStickies(page)).toEqual(before);
+
+  // The focused hex is centered with 60px at each side, so a tap 20px from the left edge is background.
+  await page.waitForTimeout(500);
+  await page.mouse.click(20, stack.y);
+  await expect(back).toBeVisible();
+
+  // Swipe up ends the focus.
+  await page.waitForTimeout(500);
+  await page.mouse.click(sticky.x, sticky.y);
+  await expect(back).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await drag(page, { x: stack.x, y: stack.y + 100 }, { x: stack.x, y: stack.y - 50 });
+  await expect(back).toBeVisible();
+  expect(await readStickies(page)).toEqual(before);
 });
