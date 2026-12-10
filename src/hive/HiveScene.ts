@@ -48,8 +48,11 @@ export interface HiveCallbacks {
   onDelete: (id: number) => Promise<void>;
   /** The layout changed. back is the box of the back button hex, in board pixels. */
   onLayout: (layout: { back: Rect | null }) => void;
-  /** A sticky came into focus (true) or the focus ended (false). */
-  onFocus: (focused: boolean) => void;
+  /**
+   * A sticky came into focus (its database id), or the focus ended (null).
+   * It runs inside the tap event, so a text field can take focus here and iOS shows the keyboard.
+   */
+  onFocus: (id: number | null) => void;
 }
 
 /** Longest time step for one frame, in seconds. Stops a jump after the app was in the background. */
@@ -246,6 +249,12 @@ export class HiveScene {
   private focusSpread = 1;
   /** Screen point where the focused hex sits. */
   private focusCenter: Point = { x: 0, y: 0 };
+  /** Width the grid was fit to. */
+  private gridWidth = 0;
+  /** The text field that sits on the focused hex. The scene moves it. */
+  private editor: HTMLElement | null = null;
+  /** uid of the sticky the editor is on. It stays set while the focus zooms out, so the editor fades with it. */
+  private editorUid: number | null = null;
   private drawing: Drawing | null = null;
   private colors: HiveColors;
   private dark: MediaQueryList;
@@ -271,6 +280,13 @@ export class HiveScene {
     this.zoom = new Spring(0, focus);
     this.anchorX = new Spring(0, focus);
     this.anchorY = new Spring(0, focus);
+  }
+
+  /** Sets the text field that the scene puts on the focused hex. */
+  setEditor(editor: HTMLElement | null): void {
+    this.editor = editor;
+    this.sizeEditor();
+    this.wake();
   }
 
   /** Shows the back button as pressed or not. */
@@ -446,6 +462,15 @@ export class HiveScene {
       width: Math.max(0, width - left - pad('padding-right') - edgeMargin),
       height: Math.max(0, height - top - pad('padding-bottom') - edgeMargin),
     };
+
+    // While in focus the keyboard is open and the board is shorter. Keep the grid and only move the focused hex
+    // to the middle of the space above the keyboard.
+    if ((this.focusedUid !== null || this.zoom.value > 0.01) && width === this.gridWidth) {
+      this.updateFocusGeometry(width, rect);
+      this.wake();
+      return;
+    }
+    this.gridWidth = width;
     this.layout = fitLayout(rect, hexSize, gap);
     const cells = visibleCells(this.layout, rect);
     const back = topLeftCell(cells) ?? null;
@@ -483,6 +508,31 @@ export class HiveScene {
     const spacingNeeded = (bigRadius + radius) / 2 + (spacing - radius);
     this.focusSpread = spacingNeeded / spacing;
     this.focusCenter = { x: width / 2, y: rect.y + rect.height / 2 };
+    this.sizeEditor();
+  }
+
+  /** The editor size at full zoom. The scene scales it down while the zoom moves. */
+  private sizeEditor(): void {
+    if (!this.editor) return;
+    const { widthOfHex, aspect } = this.config.focus.input;
+    const width = hexWidth(this.layout.radius) * this.focusScale * widthOfHex;
+    this.editor.style.width = `${String(width)}px`;
+    this.editor.style.height = `${String(width * aspect)}px`;
+  }
+
+  /** Puts the editor on its sticky, at the sticky's scale, and fades it with the focus. */
+  private placeEditor(): void {
+    const editor = this.editor;
+    if (!editor) return;
+    const view = this.editorUid === null ? undefined : this.views.get(this.editorUid);
+    const opacity = view && !view.removing ? clamp(view.focus.value, 0, 1) : 0;
+    // Not visibility: hidden. A hidden element cannot take focus, and the focus comes before the fade in.
+    editor.style.opacity = String(opacity);
+    editor.style.pointerEvents = this.focusedUid !== null ? 'auto' : 'none';
+    if (!view || opacity <= 0.01) return;
+    const at = this.project({ x: view.x.value, y: view.y.value });
+    const scale = view.displayScale(this.config, this.focusScale) / this.focusScale;
+    editor.style.transform = `translate(${String(at.x)}px, ${String(at.y)}px) translate(-50%, -50%) scale(${String(scale)})`;
   }
 
   /**
@@ -635,6 +685,7 @@ export class HiveScene {
     this.stackIcon.tint = mixColor(this.colors.buttonIcon, this.colors.buttonFill, danger);
     this.backButton.scale.set(lerp(1, this.config.backButton.pressScale, this.backPress.value));
     this.placeButtons();
+    this.placeEditor();
 
     if (!moving) ticker.stop();
   };
@@ -658,6 +709,15 @@ export class HiveScene {
     on(canvas, 'pointerup', this.onPointerUp);
     on(canvas, 'pointercancel', this.onPointerCancel);
     on(canvas, 'lostpointercapture', this.onPointerCancel);
+    // Stops the tap that iOS makes from a touch. That tap would move the text focus off the editor
+    // and close the keyboard. Pointer events still come.
+    const noTap = (event: TouchEvent) => {
+      event.preventDefault();
+    };
+    canvas.addEventListener('touchstart', noTap, { passive: false });
+    this.cleanups.push(() => {
+      canvas.removeEventListener('touchstart', noTap);
+    });
 
     const observer = new ResizeObserver(() => {
       this.resize();
@@ -842,10 +902,10 @@ export class HiveScene {
 
   private focusOn(view: StickyView): void {
     if (view.uid === this.focusedUid) return;
-    const wasFocused = this.focusedUid !== null;
     const previous = this.focusedView();
     if (previous) previous.focus.target = 0;
     this.focusedUid = view.uid;
+    this.editorUid = view.uid;
     view.focus.target = 1;
     // From the normal grid, zoom in on the sticky. From another focus, slide over to it.
     if (this.zoom.value < 0.01) {
@@ -853,7 +913,7 @@ export class HiveScene {
       this.anchorY.set(view.y.target);
     }
     this.zoom.target = 1;
-    if (!wasFocused) this.callbacks.onFocus(true);
+    if (view.id !== null) this.callbacks.onFocus(view.id);
     this.wake();
   }
 
@@ -863,7 +923,7 @@ export class HiveScene {
     if (view) view.focus.target = 0;
     this.focusedUid = null;
     this.zoom.target = 0;
-    this.callbacks.onFocus(false);
+    this.callbacks.onFocus(null);
     this.wake();
   }
 

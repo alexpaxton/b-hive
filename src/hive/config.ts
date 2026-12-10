@@ -76,6 +76,13 @@ export const hiveConfig = {
     sideMargin: 60,
     /** Upward move (px) that ends the focus. */
     swipeDistance: 40,
+    /** The text box in the focused hex, from Figma: 260 x 150 on a hex 285.8 px wide. */
+    input: {
+      widthOfHex: 260 / 285.8,
+      aspect: 150 / 260,
+      /** Most lines of text, counting wrapped lines. An edit that makes more is undone. */
+      maxLines: 5,
+    },
   },
 
   emptyCell: {

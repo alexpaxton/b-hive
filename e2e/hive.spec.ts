@@ -128,3 +128,87 @@ test('tap a sticky to focus on it, tap the background or swipe up to end the foc
   await expect(back).toBeVisible();
   expect(await readStickies(page)).toEqual(before);
 });
+
+test('the focused sticky has a text field that keeps the focus until the zoom out', async ({
+  page,
+}) => {
+  const stack = await openHive(page);
+  const sticky = { x: stack.x, y: stack.y - 100 };
+  await drag(page, stack, sticky);
+  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  const editor = page.getByRole('textbox', { name: 'Sticky text' });
+  const box = await page.getByTestId('hive-canvas').boundingBox();
+  if (!box) throw new Error('No canvas box');
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+  await page.waitForTimeout(500);
+  await page.mouse.click(sticky.x, sticky.y);
+  await expect(editor).toBeFocused();
+  await page.keyboard.type('Buy milk');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string | undefined>((resolve) => {
+            const open = indexedDB.open('b-hive');
+            open.onsuccess = () => {
+              const get = open.result.transaction('stickies').objectStore('stickies').getAll();
+              get.onsuccess = () => {
+                open.result.close();
+                resolve((get.result as { text?: string }[])[0]?.text);
+              };
+            };
+          }),
+      ),
+    )
+    .toBe('Buy milk');
+
+  // Inside the hex, below the text field: the focus stays.
+  await page.waitForTimeout(800);
+  await page.mouse.click(center.x, center.y + 130);
+  await expect(editor).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0);
+
+  // The background: the focus ends and the text field loses focus.
+  await page.mouse.click(box.x + 20, center.y);
+  await expect(editor).not.toBeFocused();
+  await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+
+  // Focus again: the saved text is back.
+  await page.waitForTimeout(800);
+  await page.mouse.click(sticky.x, sticky.y);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('Buy milk');
+});
+
+test('a touch tap on a sticky focuses the text field in the same tap', async ({ page }) => {
+  const stack = await openHive(page);
+  const sticky = { x: stack.x, y: stack.y - 100 };
+  await drag(page, stack, sticky);
+  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  await page.waitForTimeout(500);
+  await page.touchscreen.tap(sticky.x, sticky.y);
+  await expect(page.getByRole('textbox', { name: 'Sticky text' })).toBeFocused();
+});
+
+test('the text field holds at most 5 lines, wrapped lines included', async ({ page }) => {
+  const stack = await openHive(page);
+  const sticky = { x: stack.x, y: stack.y - 100 };
+  await drag(page, stack, sticky);
+  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  await page.waitForTimeout(500);
+  await page.mouse.click(sticky.x, sticky.y);
+  const editor = page.getByRole('textbox', { name: 'Sticky text' });
+  await expect(editor).toBeFocused();
+
+  await page.keyboard.type('1\n2\n3\n4\n5\n6\n7');
+  // The Enter keys that would make a 6th and 7th line are undone, so 6 and 7 go on line 5.
+  await expect(editor).toHaveValue('1\n2\n3\n4\n567');
+
+  // Long text wraps. It stops before a 6th line.
+  await editor.fill('');
+  await page.keyboard.type('word '.repeat(80));
+  const value = await editor.inputValue();
+  expect(value.length).toBeGreaterThan(20);
+  expect(value.length).toBeLessThan(400);
+});

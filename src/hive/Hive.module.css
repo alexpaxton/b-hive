@@ -21,3 +21,35 @@
   background: none;
   border-radius: 8px;
 }
+
+/*
+ * The text box on the focused hex, from Figma. The scene sets its size, position, scale and opacity.
+ * The font is the system font at the Figma weight. The app does not load Inter.
+ */
+.editor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 14px;
+  outline: none;
+  background: rgb(0 0 0 / 10%);
+  color: #000;
+  font-size: 18px;
+  font-weight: 600;
+  /* A number, not normal, so the line count can be measured. 1.2 is close to normal. */
+  line-height: 1.2;
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: center;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: pan-y;
+  caret-color: #000;
+}
