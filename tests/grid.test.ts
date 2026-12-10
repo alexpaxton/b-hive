@@ -11,7 +11,7 @@ import {
   pointToCell,
   visibleCells,
   type Rect,
-} from '../src/hive/grid';
+} from 'src/hive/grid';
 
 const layout = makeLayout({ x: 200, y: 400 }, 60, 6);
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { hiveConfig } from '../src/hive/config';
-import { cellToPoint, fitLayout, STACK_CELL } from '../src/hive/grid';
+import { hiveConfig } from 'src/hive/config';
+import { cellToPoint, fitLayout, STACK_CELL } from 'src/hive/grid';
 
 type Row = [id: number, q: number, r: number];
 

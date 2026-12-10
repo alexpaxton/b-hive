@@ -1,6 +1,6 @@
-export { NavigationProvider } from './NavigationProvider';
-export { useNavigation } from './useNavigation';
-export type { Navigation } from './context';
+export { NavigationProvider } from 'src/navigation/NavigationProvider';
+export { useNavigation } from 'src/navigation/useNavigation';
+export type { Navigation } from 'src/navigation/context';
 export {
   parseStoredStack,
   screenKey,
@@ -9,4 +9,4 @@ export {
   STORAGE_KEY,
   type Screen,
   type StackAction,
-} from './stack';
+} from 'src/navigation/stack';

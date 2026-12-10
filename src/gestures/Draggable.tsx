@@ -1,6 +1,6 @@
 import { domAnimation, LazyMotion, m } from 'motion/react';
 import type { ReactNode } from 'react';
-import { useDraggable } from './useDraggable';
+import { useDraggable } from 'src/gestures/useDraggable';
 
 interface DraggableProps {
   label: string;

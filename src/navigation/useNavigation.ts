@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { NavigationContext, type Navigation } from './context';
+import { NavigationContext, type Navigation } from 'src/navigation/context';
 
 export function useNavigation(): Navigation {
   const nav = useContext(NavigationContext);

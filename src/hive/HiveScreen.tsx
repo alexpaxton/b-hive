@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { addSticky, deleteSticky, listStickies, moveSticky } from '../db/db';
-import { useStickies } from '../db/useStickies';
-import { useNavigation } from '../navigation';
-import { hiveConfig } from './config';
-import type { Rect } from './grid';
-import s from './Hive.module.css';
-import { HiveScene, type HiveCallbacks } from './HiveScene';
+import { addSticky, deleteSticky, listStickies, moveSticky } from 'src/db/db';
+import { useStickies } from 'src/db/useStickies';
+import { useNavigation } from 'src/navigation';
+import { hiveConfig } from 'src/hive/config';
+import type { Rect } from 'src/hive/grid';
+import s from 'src/hive/Hive.module.css';
+import { HiveScene, type HiveCallbacks } from 'src/hive/HiveScene';
 
 export function HiveScreen() {
   const { pop } = useNavigation();

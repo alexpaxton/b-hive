@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Spring } from '../src/hive/spring';
+import { Spring } from 'src/hive/spring';
 
 describe('Spring', () => {
   it('reaches the target and stops', () => {

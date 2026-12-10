@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isBackSwipeTouch } from '../src/layout/blockNativeGestures';
+import { isBackSwipeTouch } from 'src/layout/blockNativeGestures';
 
 describe('isBackSwipeTouch', () => {
   it('is true near the left edge', () => {

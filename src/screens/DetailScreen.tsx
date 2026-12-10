@@ -1,6 +1,6 @@
-import { NavBar } from './NavBar';
-import { ITEM_COUNT } from './ListScreen';
-import s from './Screen.module.css';
+import { NavBar } from 'src/screens/NavBar';
+import { ITEM_COUNT } from 'src/screens/ListScreen';
+import s from 'src/screens/Screen.module.css';
 
 export function DetailScreen({ itemId }: { itemId: number }) {
   // A saved screen stack can point to an item that no longer exists.

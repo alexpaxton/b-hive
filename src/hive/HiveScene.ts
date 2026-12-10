@@ -9,8 +9,8 @@ import {
   Texture,
   type Ticker,
 } from 'pixi.js';
-import type { HiveColors, HiveConfig } from './config';
-import { resolveDrop, type DropTarget } from './drop';
+import type { HiveColors, HiveConfig } from 'src/hive/config';
+import { resolveDrop, type DropTarget } from 'src/hive/drop';
 import {
   cellKey,
   cellBox,
@@ -29,8 +29,8 @@ import {
   type GridLayout,
   type Point,
   type Rect,
-} from './grid';
-import { Spring } from './spring';
+} from 'src/hive/grid';
+import { Spring } from 'src/hive/spring';
 
 /** A sticky as stored. */
 export interface StickyData {
