@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import { randomStickyColor, type StickyColor } from 'src/hive/config';
 
 export interface Note {
   id: number;
@@ -11,6 +12,7 @@ export interface Sticky {
   id: number;
   q: number;
   r: number;
+  color: StickyColor;
   createdAt: number;
   /** Not set on a sticky that was never edited. */
   text?: string;
@@ -28,6 +30,17 @@ export function createDb(name = DB_NAME): AppDb {
   const db = new Dexie(name) as AppDb;
   db.version(1).stores({ notes: '++id, createdAt' });
   db.version(2).stores({ stickies: '++id, [q+r]' });
+  // Stickies made before colors get a random color.
+  db.version(3)
+    .stores({})
+    .upgrade((tx) =>
+      tx
+        .table<Partial<Sticky>>('stickies')
+        .toCollection()
+        .modify((sticky) => {
+          sticky.color ??= randomStickyColor();
+        }),
+    );
   return db;
 }
 
@@ -47,11 +60,16 @@ export function listStickies(): Promise<Sticky[]> {
 }
 
 /** Adds a sticky at a cell. Fails if the cell has a sticky. */
-export function addSticky(q: number, r: number, now = Date.now()): Promise<number> {
+export function addSticky(
+  q: number,
+  r: number,
+  color: StickyColor,
+  now = Date.now(),
+): Promise<number> {
   return db.transaction('rw', db.stickies, async () => {
     const taken = await db.stickies.where('[q+r]').equals([q, r]).count();
     if (taken > 0) throw new Error(`Cell ${String(q)},${String(r)} has a sticky`);
-    return db.stickies.add({ q, r, createdAt: now });
+    return db.stickies.add({ q, r, color, createdAt: now });
   });
 }
 
@@ -70,6 +88,10 @@ export function moveSticky(id: number, q: number, r: number): Promise<void> {
 
 export async function setStickyText(id: number, text: string): Promise<void> {
   await db.stickies.update(id, { text });
+}
+
+export async function setStickyColor(id: number, color: StickyColor): Promise<void> {
+  await db.stickies.update(id, { color });
 }
 
 export function deleteSticky(id: number): Promise<void> {

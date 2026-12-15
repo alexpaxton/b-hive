@@ -1,4 +1,36 @@
 /**
+ * The default sticky theme, from Figma. A sticky stores its color as a number: the index in this list.
+ * Its length is the number of sticky colors.
+ */
+const defaultStickyTheme = [
+  0x6f94fd, // 0 blue
+  0x90e07e, // 1 green
+  0xffc35f, // 2 orange
+  0xeb6bf9, // 3 purple
+  0xff687e, // 4 pink
+  0x5fe2e6, // 5 cyan
+] as const;
+
+/** One color value for each sticky color number. All themes have as many colors as the default theme. */
+export type StickyTheme = SameLength<typeof defaultStickyTheme>;
+/** A list of numbers with the same length as T. */
+type SameLength<T extends readonly number[]> = { readonly [K in keyof T]: number };
+
+/** A sticky color number, from 0 to STICKY_COLOR_COUNT - 1. */
+export type StickyColor = number;
+export const STICKY_COLOR_COUNT = defaultStickyTheme.length;
+
+/** One of the sticky color numbers, chosen at random. */
+export function randomStickyColor(random = Math.random): StickyColor {
+  return Math.floor(random() * STICKY_COLOR_COUNT);
+}
+
+/** The color step places after color in the list. It goes around at the ends. step can be negative. */
+export function stepStickyColor(color: StickyColor, step: number): StickyColor {
+  return (((color + step) % STICKY_COLOR_COUNT) + STICKY_COLOR_COUNT) % STICKY_COLOR_COUNT;
+}
+
+/**
  * Values that control how the hive looks and moves. Change them here. In dev, the hive reloads on save.
  * Sizes are in CSS pixels. Colors are hex numbers.
  */
@@ -74,8 +106,24 @@ export const hiveConfig = {
   focus: {
     /** Space between the focused hex and the left and right edges of the screen. */
     sideMargin: 60,
+    /** Largest width (px) of the focused hex. */
+    maxWidth: 308,
     /** Upward move (px) that ends the focus. */
     swipeDistance: 40,
+    /**
+     * A sideways swipe on the focused sticky changes its color: left to the previous color, right to the next.
+     * It must be fast or long, so a small or slow move does not change the color by accident.
+     */
+    colorSwipe: {
+      /** The swipe must go sideways at least this many times as far as up or down. */
+      minRatio: 2,
+      /** A fast swipe must move at least this far (px). */
+      minDistance: 50,
+      /** A fast swipe must move at least this fast on average (px per ms). 0.5 is 500 px/s. */
+      minSpeed: 0.5,
+      /** A swipe this long (px) counts at any speed. */
+      longDistance: 120,
+    },
     /** The text box in the focused hex, from Figma: 260 x 150 on a hex 285.8 px wide. */
     input: {
       widthOfHex: 260 / 285.8,
@@ -102,21 +150,27 @@ export const hiveConfig = {
   },
 
   /**
+   * Sticky themes. A theme maps each sticky color number (the list index) to a color value.
+   * Every theme must have as many colors as the default theme. The same theme is used in light and dark mode.
+   */
+  stickyThemes: {
+    default: defaultStickyTheme,
+  } satisfies Record<string, StickyTheme>,
+  /** The sticky theme in use. */
+  stickyTheme: 'default' as const,
+
+  /**
    * buttonFill and buttonIcon color the back button and the add stack.
    * The delete state swaps them: the hex gets buttonIcon and the icon gets buttonFill.
    */
   colors: {
     light: {
-      sticky: 0xffcc00,
-      ghost: 0xffcc00,
       buttonFill: 0xffffff,
       buttonIcon: 0x333333,
       emptyCell: 0x000000,
       shadow: 0x000000,
     },
     dark: {
-      sticky: 0xffd60a,
-      ghost: 0xffd60a,
       buttonFill: 0x1c1c1e,
       buttonIcon: 0xe5e5ea,
       emptyCell: 0xffffff,
@@ -127,3 +181,9 @@ export const hiveConfig = {
 
 export type HiveConfig = typeof hiveConfig;
 export type HiveColors = HiveConfig['colors']['light'];
+
+/** The color value of a sticky color number in the theme in use. An unknown number gets the first color. */
+export function stickyColorValue(config: HiveConfig, color: StickyColor): number {
+  const theme = config.stickyThemes[config.stickyTheme];
+  return theme[color] ?? theme[0];
+}
