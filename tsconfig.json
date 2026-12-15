@@ -14,6 +14,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "paths": { "src/*": ["./src/*"] },
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
   "include": ["src", "tests", "e2e", "*.ts", "*.js"]

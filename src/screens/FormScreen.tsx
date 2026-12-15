@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
-import { addNote } from '../db/db';
-import { useNotes } from '../db/useNotes';
-import { NavBar } from './NavBar';
-import s from './Screen.module.css';
+import { addNote } from 'src/db/db';
+import { useNotes } from 'src/db/useNotes';
+import { NavBar } from 'src/screens/NavBar';
+import s from 'src/screens/Screen.module.css';
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 

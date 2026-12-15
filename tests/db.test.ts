@@ -9,7 +9,7 @@ import {
   listNotes,
   listStickies,
   moveSticky,
-} from '../src/db/db';
+} from 'src/db/db';
 
 afterEach(async () => {
   await db.notes.clear();

@@ -1,6 +1,6 @@
 import { liveQuery } from 'dexie';
 import { useEffect, useState } from 'react';
-import { listStickies, type Sticky } from './db';
+import { listStickies, type Sticky } from 'src/db/db';
 
 /** Reads the stickies and updates when the table changes. Undefined until the first read. */
 export function useStickies(): Sticky[] | undefined {

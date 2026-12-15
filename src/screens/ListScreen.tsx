@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Draggable } from '../gestures';
-import { useNavigation } from '../navigation';
-import { NavBar } from './NavBar';
-import s from './Screen.module.css';
+import { Draggable } from 'src/gestures';
+import { useNavigation } from 'src/navigation';
+import { NavBar } from 'src/screens/NavBar';
+import s from 'src/screens/Screen.module.css';
 
 export const ITEM_COUNT = 30;
 const itemIds = Array.from({ length: ITEM_COUNT }, (_, i) => i + 1);

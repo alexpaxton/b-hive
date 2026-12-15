@@ -4,7 +4,7 @@ import {
   EDITABLE_SELECTOR,
   nextBaseHeights,
   type BaseHeights,
-} from './keyboard';
+} from 'src/layout/keyboard';
 
 /** How long to update on each animation frame after a focus or viewport event. */
 const ANIMATION_MS = 600;

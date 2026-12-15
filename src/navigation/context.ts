@@ -1,6 +1,6 @@
 import { createContext } from 'react';
-import type { Direction } from '../gestures';
-import type { Screen } from './stack';
+import type { Direction } from 'src/gestures';
+import type { Screen } from 'src/navigation/stack';
 
 export interface Navigation {
   stack: Screen[];

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import type { Direction } from '../gestures';
-import { NavigationContext, type Navigation } from './context';
+import type { Direction } from 'src/gestures';
+import { NavigationContext, type Navigation } from 'src/navigation/context';
 import {
   parseStoredStack,
   screenStackReducer,
   STORAGE_KEY,
   type Screen,
   type StackAction,
-} from './stack';
+} from 'src/navigation/stack';
 
 interface State {
   stack: Screen[];

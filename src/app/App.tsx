@@ -1,11 +1,11 @@
-import { ScreenTransition } from '../gestures';
-import { useKeyboardViewport } from '../layout/useKeyboardViewport';
-import { screenKey, topScreen, useNavigation, type Screen } from '../navigation';
-import { HiveScreen } from '../hive/HiveScreen';
-import { DetailScreen } from '../screens/DetailScreen';
-import { FormScreen } from '../screens/FormScreen';
-import { ListScreen } from '../screens/ListScreen';
-import s from './App.module.css';
+import { ScreenTransition } from 'src/gestures';
+import { useKeyboardViewport } from 'src/layout/useKeyboardViewport';
+import { screenKey, topScreen, useNavigation, type Screen } from 'src/navigation';
+import { HiveScreen } from 'src/hive/HiveScreen';
+import { DetailScreen } from 'src/screens/DetailScreen';
+import { FormScreen } from 'src/screens/FormScreen';
+import { ListScreen } from 'src/screens/ListScreen';
+import s from 'src/app/App.module.css';
 
 function renderScreen(screen: Screen) {
   switch (screen.name) {

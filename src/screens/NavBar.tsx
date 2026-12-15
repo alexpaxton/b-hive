@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { useNavigation } from '../navigation';
-import s from './Screen.module.css';
+import { useNavigation } from 'src/navigation';
+import s from 'src/screens/Screen.module.css';
 
 interface NavBarProps {
   title: string;

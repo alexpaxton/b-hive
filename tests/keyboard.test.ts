@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeKeyboardLayout } from '../src/layout/keyboard';
-import { nextBaseHeights } from '../src/layout/keyboard';
+import { computeKeyboardLayout } from 'src/layout/keyboard';
+import { nextBaseHeights } from 'src/layout/keyboard';
 
 const closed = { open: false, appHeight: '100%', appOffset: '0px' };
 

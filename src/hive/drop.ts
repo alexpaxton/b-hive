@@ -8,7 +8,7 @@ import {
   type Cell,
   type GridLayout,
   type Point,
-} from './grid';
+} from 'src/hive/grid';
 
 export type DropTarget =
   /** A free cell. */

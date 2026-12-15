@@ -62,6 +62,29 @@ export const hiveConfig = {
     alpha: 0.35,
   },
 
+  /** Tap and drag tell-apart. */
+  press: {
+    /** A press that moves more than this (px) is a drag, not a tap. */
+    tapSlop: 10,
+    /** A press held longer than this (ms) is a drag, not a tap. */
+    tapMaxMs: 250,
+  },
+
+  /** A tapped sticky in focus: it grows and the space between cells grows to make room. */
+  focus: {
+    /** Space between the focused hex and the left and right edges of the screen. */
+    sideMargin: 60,
+    /** Upward move (px) that ends the focus. */
+    swipeDistance: 40,
+    /** The text box in the focused hex, from Figma: 260 x 150 on a hex 285.8 px wide. */
+    input: {
+      widthOfHex: 260 / 285.8,
+      aspect: 150 / 260,
+      /** Most lines of text, counting wrapped lines. An edit that makes more is undone. */
+      maxLines: 5,
+    },
+  },
+
   emptyCell: {
     /** Fill alpha of empty cells while a drag happens. They have no fill at other times. */
     dragAlpha: 0.06,
@@ -74,6 +97,8 @@ export const hiveConfig = {
     effect: { stiffness: 500, damping: 34 },
     /** Tilt going back to flat. */
     tilt: { stiffness: 300, damping: 18 },
+    /** Focus zoom in and out. The zoom and the hex growth use it together, so they stay in step. */
+    focus: { stiffness: 260, damping: 30 },
   },
 
   /**

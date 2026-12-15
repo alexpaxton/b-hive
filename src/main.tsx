@@ -1,11 +1,11 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './app/App';
-import { startAutoUpdate } from './app/autoUpdate';
-import { requestPersistentStorage } from './db/persist';
-import { blockNativeGestures } from './layout/blockNativeGestures';
-import { NavigationProvider } from './navigation';
-import './styles/global.css';
+import { App } from 'src/app/App';
+import { startAutoUpdate } from 'src/app/autoUpdate';
+import { requestPersistentStorage } from 'src/db/persist';
+import { blockNativeGestures } from 'src/layout/blockNativeGestures';
+import { NavigationProvider } from 'src/navigation';
+import 'src/styles/global.css';
 
 startAutoUpdate();
 blockNativeGestures();

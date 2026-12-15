@@ -12,6 +12,8 @@ export interface Sticky {
   q: number;
   r: number;
   createdAt: number;
+  /** Not set on a sticky that was never edited. */
+  text?: string;
 }
 
 /** All storage names start with 'b-hive': GitHub Pages projects on one domain share storage. */
@@ -64,6 +66,10 @@ export function moveSticky(id: number, q: number, r: number): Promise<void> {
     }
     await db.stickies.update(id, { q, r });
   });
+}
+
+export async function setStickyText(id: number, text: string): Promise<void> {
+  await db.stickies.update(id, { text });
 }
 
 export function deleteSticky(id: number): Promise<void> {

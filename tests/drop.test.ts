@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDrop, type DropInput } from '../src/hive/drop';
-import { cellKey, cellToPoint, makeLayout, visibleCells, type Cell } from '../src/hive/grid';
+import { resolveDrop, type DropInput } from 'src/hive/drop';
+import { cellKey, cellToPoint, makeLayout, visibleCells, type Cell } from 'src/hive/grid';
 
 const layout = makeLayout({ x: 200, y: 400 }, 60, 6);
 const cells = visibleCells(layout, { x: 0, y: 0, width: 400, height: 800 });

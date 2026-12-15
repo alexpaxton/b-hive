@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStoredStack, screenStackReducer, type Screen } from '../src/navigation/stack';
+import { parseStoredStack, screenStackReducer, type Screen } from 'src/navigation/stack';
 
 const list: Screen = { name: 'list' };
 const detail3: Screen = { name: 'detail', itemId: 3 };

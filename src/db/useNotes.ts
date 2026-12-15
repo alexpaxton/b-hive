@@ -1,6 +1,6 @@
 import { liveQuery } from 'dexie';
 import { useEffect, useState } from 'react';
-import { listNotes, type Note } from './db';
+import { listNotes, type Note } from 'src/db/db';
 
 export interface NotesState {
   /** Notes, oldest first. Undefined until the first read. */
