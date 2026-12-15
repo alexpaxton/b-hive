@@ -49,10 +49,12 @@ export interface HiveCallbacks {
   /** The layout changed. back is the box of the back button hex, in board pixels. */
   onLayout: (layout: { back: Rect | null }) => void;
   /**
-   * A sticky came into focus (its database id), or the focus ended (null).
+   * A sticky came into focus, or the focus ended (null).
+   * id is the database id. For a new sticky it is the onCreate promise, because the id comes later.
+   * edit is true to start in edit mode (text field has focus) and false for view mode (text is read-only).
    * It runs inside the tap event, so a text field can take focus here and iOS shows the keyboard.
    */
-  onFocus: (id: number | null) => void;
+  onFocus: (id: number | Promise<number> | null, edit: boolean) => void;
 }
 
 /** Longest time step for one frame, in seconds. Stops a jump after the app was in the background. */
@@ -838,11 +840,11 @@ export class HiveScene {
     const drag = this.drag;
     if (drag?.pointerId !== event.pointerId) return;
     if (!drag.armed && drag.origin) {
-      // A tap on a sticky: put it back and focus on it.
+      // A tap on a sticky: put it back and focus on it in view mode.
       const { view, origin } = drag;
       this.endDrag();
       view.moveTo(cellToPoint(this.layout, origin));
-      this.focusOn(view);
+      this.focusOn(view, false);
       return;
     }
     drag.lastPoint = this.localPoint(event);
@@ -877,7 +879,7 @@ export class HiveScene {
     const { tapSlop, tapMaxMs } = this.config.press;
     if (Math.hypot(dx, dy) > tapSlop || event.timeStamp - press.startTime > tapMaxMs) return;
     const view = this.stickyAt(point);
-    if (view) this.focusOn(view);
+    if (view) this.focusOn(view, false);
     else this.unfocus();
   }
 
@@ -900,7 +902,12 @@ export class HiveScene {
     return this.focusedUid === null ? undefined : this.views.get(this.focusedUid);
   }
 
-  private focusOn(view: StickyView): void {
+  /** id is the database id, or for a new sticky the promise of it. */
+  private focusOn(
+    view: StickyView,
+    edit: boolean,
+    id: number | Promise<number> | null = view.id,
+  ): void {
     if (view.uid === this.focusedUid) return;
     const previous = this.focusedView();
     if (previous) previous.focus.target = 0;
@@ -913,7 +920,7 @@ export class HiveScene {
       this.anchorY.set(view.y.target);
     }
     this.zoom.target = 1;
-    if (view.id !== null) this.callbacks.onFocus(view.id);
+    if (id !== null) this.callbacks.onFocus(id, edit);
     this.wake();
   }
 
@@ -923,7 +930,7 @@ export class HiveScene {
     if (view) view.focus.target = 0;
     this.focusedUid = null;
     this.zoom.target = 0;
-    this.callbacks.onFocus(null);
+    this.callbacks.onFocus(null, false);
     this.wake();
   }
 
@@ -1024,7 +1031,8 @@ export class HiveScene {
         view.cell = target.cell;
         view.moveTo(cellToPoint(this.layout, target.cell));
         if (!origin) {
-          this.callbacks.onCreate(target.cell).then(
+          const created = this.callbacks.onCreate(target.cell);
+          created.then(
             (newId) => {
               if (!view.removing) view.id = newId;
             },
@@ -1033,6 +1041,8 @@ export class HiveScene {
               if (view.id === null) this.removeView(view, this.stackPoint);
             },
           );
+          // A new sticky opens in edit mode.
+          this.focusOn(view, true, created);
         } else if (id !== null && !sameCell(origin, target.cell)) {
           this.report(this.callbacks.onMove(id, target.cell));
         }

@@ -27,19 +27,38 @@ function lineCount(editor: HTMLTextAreaElement): number {
   return Math.round(textHeight / lineHeight);
 }
 
+function saveText(id: number, text: string): void {
+  setStickyText(id, text).catch((error: unknown) => {
+    console.error('Could not save sticky text', error);
+  });
+}
+
 export function HiveScreen() {
   const { pop } = useNavigation();
   const boardRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HiveScene | null>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
-  /** Database id of the sticky in focus. */
+  /** What the scene gave for the sticky in focus: its id, or for a new sticky the promise of it. */
+  const focusRef = useRef<number | Promise<number> | null>(null);
+  /** Database id of the sticky in focus. Null until the id of a new sticky comes. */
   const focusedIdRef = useRef<number | null>(null);
+  /** True in edit mode. False in view mode, where the text is read-only. */
+  const editingRef = useRef(false);
+  /** Start of a touch on the text field, to tell a tap from a swipe. */
+  const editorTouchRef = useRef<{ x: number; y: number } | null>(null);
   /** Latest stickies, read when a sticky comes into focus. */
   const stickiesRef = useRef<Sticky[]>([]);
   const beforeEditRef = useRef<{ value: string; start: number; end: number } | null>(null);
   const stickies = useStickies();
   const [backBox, setBackBox] = useState<Rect | null>(null);
   const [focused, setFocused] = useState(false);
+
+  /** Switches from view mode to edit mode. It must run inside the tap, so iOS shows the keyboard. */
+  const startEditing = (editor: HTMLTextAreaElement) => {
+    editingRef.current = true;
+    editor.readOnly = false;
+    editor.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     const board = boardRef.current;
@@ -62,16 +81,38 @@ export function HiveScreen() {
         setBackBox(back);
       },
       // Runs inside pointerup. For touch, the focus waits for touchend (see onTouchEnd below).
-      onFocus: (id) => {
-        focusedIdRef.current = id;
+      onFocus: (id, edit) => {
+        focusRef.current = id;
+        editingRef.current = id !== null && edit;
         const editor = editorRef.current;
+        if (typeof id === 'number') {
+          focusedIdRef.current = id;
+        } else {
+          focusedIdRef.current = null;
+          // A new sticky: text typed before its id comes is saved when the id comes.
+          id?.then(
+            (newId) => {
+              if (focusRef.current !== id) return;
+              focusedIdRef.current = newId;
+              if (editor?.value) saveText(newId, editor.value);
+            },
+            () => {
+              // The scene logs the error and removes the sticky.
+            },
+          );
+        }
         if (editor) {
+          editor.readOnly = !editingRef.current;
           if (id === null) {
             editor.blur();
           } else {
-            editor.value = stickiesRef.current.find((st) => st.id === id)?.text ?? '';
+            editor.value =
+              typeof id === 'number'
+                ? (stickiesRef.current.find((st) => st.id === id)?.text ?? '')
+                : '';
             editor.style.pointerEvents = 'auto';
-            if (!touching) editor.focus({ preventScroll: true });
+            if (!edit) editor.blur();
+            else if (!touching) editor.focus({ preventScroll: true });
           }
         }
         setFocused(id !== null);
@@ -89,7 +130,7 @@ export function HiveScreen() {
       if (event.touches.length > 0) return;
       touching = false;
       const editor = editorRef.current;
-      if (!editor || focusedIdRef.current === null || document.activeElement === editor) return;
+      if (!editor || !editingRef.current || document.activeElement === editor) return;
       editor.focus({ preventScroll: true });
     };
     const onTouchCancel = (event: TouchEvent) => {
@@ -142,6 +183,7 @@ export function HiveScreen() {
         className={s.editor}
         aria-label="Sticky text"
         tabIndex={focused ? 0 : -1}
+        readOnly
         onInput={(event) => {
           const editor = event.currentTarget;
           const before = beforeEditRef.current;
@@ -152,13 +194,32 @@ export function HiveScreen() {
           }
           const id = focusedIdRef.current;
           if (id === null) return;
-          setStickyText(id, editor.value).catch((error: unknown) => {
-            console.error('Could not save sticky text', error);
-          });
+          saveText(id, editor.value);
+        }}
+        // Touch: a tap on the read-only text starts edit mode. iOS shows the keyboard only for a
+        // focus() call made in touchend, and only if the field is not read-only at that time.
+        onTouchStart={(event) => {
+          const touch = event.touches[0];
+          editorTouchRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+        }}
+        onTouchEnd={(event) => {
+          const start = editorTouchRef.current;
+          editorTouchRef.current = null;
+          const touch = event.changedTouches[0];
+          if (editingRef.current || focusRef.current === null || !start || !touch) return;
+          const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+          if (moved > hiveConfig.press.tapSlop) return;
+          // Stops the native focus and click, which come before readOnly changes.
+          event.preventDefault();
+          startEditing(event.currentTarget);
+        }}
+        // Mouse and keyboard: the read-only field got focus, so start edit mode.
+        onFocus={(event) => {
+          if (!editingRef.current && focusRef.current !== null) startEditing(event.currentTarget);
         }}
         onBlur={(event) => {
-          // The keyboard stays open while a sticky is in focus. Only the end of the focus closes it.
-          if (focusedIdRef.current !== null) event.currentTarget.focus({ preventScroll: true });
+          // The keyboard stays open in edit mode. Only the end of the focus closes it.
+          if (editingRef.current) event.currentTarget.focus({ preventScroll: true });
         }}
       />
       {/* While a sticky is in focus, a tap on the back hex ends the focus, so the button is removed. */}

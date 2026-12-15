@@ -37,6 +37,25 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
+/**
+ * Drags a new sticky off the stack. It opens in edit mode, so a tap on the background
+ * (20px from the left edge, outside the focused hex) ends the focus.
+ */
+async function addSticky(
+  page: Page,
+  stack: { x: number; y: number },
+  to: { x: number; y: number },
+) {
+  const count = (await readStickies(page)).length;
+  await drag(page, stack, to);
+  await expect.poll(() => readStickies(page)).toHaveLength(count + 1);
+  await expect(page.getByRole('textbox', { name: 'Sticky text' })).toBeFocused();
+  await page.waitForTimeout(500);
+  await page.mouse.click(20, stack.y);
+  await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
+  await page.waitForTimeout(800);
+}
+
 /** Opens the hive and gives the stack center in page px. */
 async function openHive(page: Page) {
   await page.goto('./');
@@ -68,10 +87,8 @@ test('drag stickies off the stack, swap them and delete one', async ({ page }) =
   const up = { x: stack.x, y: stack.y - 100 };
   const down = { x: stack.x, y: stack.y + 100 };
 
-  await drag(page, stack, up);
-  await expect.poll(() => readStickies(page)).toHaveLength(1);
-  await drag(page, stack, down);
-  await expect.poll(() => readStickies(page)).toHaveLength(2);
+  await addSticky(page, stack, up);
+  await addSticky(page, stack, down);
 
   const [a, b] = await readStickies(page);
   if (!a || !b) throw new Error('Missing stickies');
@@ -102,8 +119,7 @@ test('tap a sticky to focus on it, tap the background or swipe up to end the foc
 }) => {
   const stack = await openHive(page);
   const sticky = { x: stack.x, y: stack.y - 100 };
-  await drag(page, stack, sticky);
-  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  await addSticky(page, stack, sticky);
   const before = await readStickies(page);
   const back = page.getByRole('button', { name: 'Back' });
   await expect(back).toBeVisible();
@@ -134,16 +150,20 @@ test('the focused sticky has a text field that keeps the focus until the zoom ou
 }) => {
   const stack = await openHive(page);
   const sticky = { x: stack.x, y: stack.y - 100 };
-  await drag(page, stack, sticky);
-  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  await addSticky(page, stack, sticky);
   const editor = page.getByRole('textbox', { name: 'Sticky text' });
   const box = await page.getByTestId('hive-canvas').boundingBox();
   if (!box) throw new Error('No canvas box');
   const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 
-  await page.waitForTimeout(500);
+  // A tap on a sticky opens view mode: the text is read-only. A tap on the text opens edit mode.
   await page.mouse.click(sticky.x, sticky.y);
+  await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0);
+  await expect(editor).not.toBeFocused();
+  await expect(editor).not.toBeEditable();
+  await editor.click();
   await expect(editor).toBeFocused();
+  await expect(editor).toBeEditable();
   await page.keyboard.type('Buy milk');
   await expect
     .poll(() =>
@@ -163,7 +183,7 @@ test('the focused sticky has a text field that keeps the focus until the zoom ou
     )
     .toBe('Buy milk');
 
-  // Inside the hex, below the text field: the focus stays.
+  // Inside the hex, below the text field: the focus and edit mode stay.
   await page.waitForTimeout(800);
   await page.mouse.click(center.x, center.y + 130);
   await expect(editor).toBeFocused();
@@ -174,31 +194,63 @@ test('the focused sticky has a text field that keeps the focus until the zoom ou
   await expect(editor).not.toBeFocused();
   await expect(page.getByRole('button', { name: 'Back' })).toBeVisible();
 
-  // Focus again: the saved text is back.
+  // Focus again: view mode shows the saved text.
   await page.waitForTimeout(800);
   await page.mouse.click(sticky.x, sticky.y);
-  await expect(editor).toBeFocused();
+  await expect(editor).not.toBeFocused();
   await expect(editor).toHaveValue('Buy milk');
 });
 
-test('a touch tap on a sticky focuses the text field in the same tap', async ({ page }) => {
+test('a touch tap on the text in view mode focuses the text field in the same tap', async ({
+  page,
+}) => {
   const stack = await openHive(page);
   const sticky = { x: stack.x, y: stack.y - 100 };
-  await drag(page, stack, sticky);
-  await expect.poll(() => readStickies(page)).toHaveLength(1);
-  await page.waitForTimeout(500);
+  await addSticky(page, stack, sticky);
+  const editor = page.getByRole('textbox', { name: 'Sticky text' });
   await page.touchscreen.tap(sticky.x, sticky.y);
-  await expect(page.getByRole('textbox', { name: 'Sticky text' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0);
+  await expect(editor).not.toBeFocused();
+  await editor.tap();
+  await expect(editor).toBeFocused();
+  await expect(editor).toBeEditable();
+});
+
+test('a new sticky from the stack opens in edit mode and saves typed text', async ({ page }) => {
+  const stack = await openHive(page);
+  await drag(page, stack, { x: stack.x, y: stack.y - 100 });
+  const editor = page.getByRole('textbox', { name: 'Sticky text' });
+  await expect(editor).toBeFocused();
+  await expect(editor).toBeEditable();
+  await expect(page.getByRole('button', { name: 'Back' })).toHaveCount(0);
+  await page.keyboard.type('New');
+  await expect.poll(() => readStickies(page)).toHaveLength(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string | undefined>((resolve) => {
+            const open = indexedDB.open('b-hive');
+            open.onsuccess = () => {
+              const get = open.result.transaction('stickies').objectStore('stickies').getAll();
+              get.onsuccess = () => {
+                open.result.close();
+                resolve((get.result as { text?: string }[])[0]?.text);
+              };
+            };
+          }),
+      ),
+    )
+    .toBe('New');
 });
 
 test('the text field holds at most 5 lines, wrapped lines included', async ({ page }) => {
   const stack = await openHive(page);
   const sticky = { x: stack.x, y: stack.y - 100 };
-  await drag(page, stack, sticky);
-  await expect.poll(() => readStickies(page)).toHaveLength(1);
-  await page.waitForTimeout(500);
+  await addSticky(page, stack, sticky);
   await page.mouse.click(sticky.x, sticky.y);
   const editor = page.getByRole('textbox', { name: 'Sticky text' });
+  await editor.click();
   await expect(editor).toBeFocused();
 
   await page.keyboard.type('1\n2\n3\n4\n5\n6\n7');
