@@ -53,3 +53,8 @@
   touch-action: pan-y;
   caret-color: #000;
 }
+
+/* View mode: the text is read-only and has no background. */
+.editor:read-only {
+  background: transparent;
+}
