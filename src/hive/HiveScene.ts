@@ -17,6 +17,7 @@ import {
   type HiveConfig,
   type StickyColor,
 } from 'src/hive/config';
+import { ColorChangeFilter } from 'src/hive/colorChangeFilter';
 import { resolveDrop, type DropTarget } from 'src/hive/drop';
 import {
   cellKey,
@@ -72,6 +73,8 @@ export interface HiveCallbacks {
 const MAX_DT = 0.05;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** Slow at the start and the end, fast in the middle. t goes from 0 to 1. */
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 /** Mixes two 0xRRGGBB colors. t = 0 gives a, t = 1 gives b. */
@@ -110,6 +113,17 @@ class StickyView {
    */
   localColor: StickyColor | null = null;
   removing = false;
+  /** The color change after a swipe, while it plays. */
+  private colorChange: {
+    from: StickyColor;
+    direction: 1 | -1;
+    /** 0 at the start, 1 at the end. */
+    time: number;
+    duration: number;
+  } | null = null;
+  private colorFilter: ColorChangeFilter | null = null;
+  /** True while the color filter is on the body. */
+  private colorFilterOn = false;
 
   constructor(
     readonly uid: number,
@@ -152,9 +166,23 @@ class StickyView {
     this.y.set(point.y);
   }
 
+  /**
+   * Plays the change from the color from to the current color.
+   * direction 1 brings the new color in from the left, -1 from the right.
+   */
+  startColorChange(from: StickyColor, direction: 1 | -1, duration: number): void {
+    // A change that still plays ends at once. The new change starts from its color.
+    this.colorChange = { from, direction, time: 0, duration };
+  }
+
   /** Moves the springs. Returns true while something still moves. */
   step(dt: number): boolean {
     let moving = false;
+    if (this.colorChange) {
+      this.colorChange.time += dt / Math.max(this.colorChange.duration, 0.001);
+      if (this.colorChange.time >= 1) this.colorChange = null;
+      moving = true;
+    }
     for (const spring of [
       this.x,
       this.y,
@@ -169,8 +197,11 @@ class StickyView {
     return moving;
   }
 
-  /** at is the screen position. focusScale is the scale of this hex when fully in focus. */
-  apply(config: HiveConfig, color: number, at: Point, focusScale: number): void {
+  /**
+   * at is the screen position. focusScale is the scale of this hex when fully in focus.
+   * width is the hex width at scale 1.
+   */
+  apply(config: HiveConfig, color: number, at: Point, focusScale: number, width: number): void {
     const lift = this.lift.value;
     this.container.position.set(at.x, at.y);
     this.container.scale.set(this.displayScale(config, focusScale));
@@ -181,6 +212,39 @@ class StickyView {
     this.shadow.visible = this.shadow.alpha > 0.001;
     this.shadow.tint = color;
     this.body.tint = stickyColorValue(config, this.color);
+    this.applyColorChange(config, at, width);
+  }
+
+  private applyColorChange(config: HiveConfig, at: Point, width: number): void {
+    const change = this.colorChange;
+    if (!change) {
+      if (this.colorFilterOn) {
+        this.body.filters = null;
+        this.colorFilterOn = false;
+      }
+      return;
+    }
+    this.colorFilter ??= new ColorChangeFilter(config.focus.colorChange);
+    this.colorFilter.set({
+      from: stickyColorValue(config, change.from),
+      to: stickyColorValue(config, this.color),
+      direction: change.direction,
+      progress: easeInOut(Math.min(change.time, 1)),
+      centerX: at.x,
+      centerY: at.y,
+      width: width * this.container.scale.x,
+    });
+    if (!this.colorFilterOn) {
+      this.body.filters = [this.colorFilter];
+      this.colorFilterOn = true;
+    }
+  }
+
+  destroy(): void {
+    this.body.filters = null;
+    this.colorFilter?.destroy();
+    this.colorFilter = null;
+    this.container.destroy({ children: true });
   }
 
   displayScale(config: HiveConfig, focusScale: number): number {
@@ -477,7 +541,7 @@ export class HiveScene {
 
   private applyView(view: StickyView): void {
     const at = this.project({ x: view.x.value, y: view.y.value });
-    view.apply(this.config, this.colors.shadow, at, this.focusScale);
+    view.apply(this.config, this.colors.shadow, at, this.focusScale, hexWidth(this.layout.radius));
   }
 
   private removeView(view: StickyView, to: Point): void {
@@ -720,7 +784,7 @@ export class HiveScene {
       if (view.step(dt)) moving = true;
       if (view.removing && view.alpha.atRest && view.scale.atRest) {
         this.views.delete(view.uid);
-        view.container.destroy({ children: true });
+        view.destroy();
         continue;
       }
       this.applyView(view);
@@ -972,6 +1036,8 @@ export class HiveScene {
     const step = colorSwipe(dx, dy, ms, this.config.focus.colorSwipe);
     if (step === 0) return false;
     const color = stepStickyColor(view.color, step);
+    // A swipe to the left brings the new color in from the right.
+    view.startColorChange(view.color, step === -1 ? -1 : 1, this.config.focus.colorChange.duration);
     view.color = color;
     view.localColor = color;
     // A new sticky without an id yet saves the color when its id comes (see drop).

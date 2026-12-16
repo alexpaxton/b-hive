@@ -124,6 +124,23 @@ export const hiveConfig = {
       /** A swipe this long (px) counts at any speed. */
       longDistance: 120,
     },
+    /**
+     * The color change after a swipe, from Figma ("Color change"): a band of hexagon dots goes across the hex.
+     * A swipe to the left brings the new color in from the right, a swipe to the right from the left.
+     */
+    colorChange: {
+      /** Time of the change, in seconds. */
+      duration: 0.5,
+      /** Space between dot centers, as a part of the hex width. From Figma: 8 px on a hex 285.8 px wide. */
+      dotPitch: 8 / 285.788,
+      /** Width of the dot band, as a part of the hex width. */
+      band: 0.5,
+      /** Smallest and largest dot, as a part of the full dot size. From Figma: 0% and 100%. */
+      minDot: 0,
+      maxDot: 1,
+      /** Width of the soft dot edge, in px. */
+      softness: 0.75,
+    },
     /** The text box in the focused hex, from Figma: 260 x 150 on a hex 285.8 px wide. */
     input: {
       widthOfHex: 260 / 285.8,
