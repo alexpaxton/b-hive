@@ -9,7 +9,15 @@ import {
   Texture,
   type Ticker,
 } from 'pixi.js';
-import type { HiveColors, HiveConfig } from 'src/hive/config';
+import {
+  randomStickyColor,
+  stepStickyColor,
+  stickyColorValue,
+  type HiveColors,
+  type HiveConfig,
+  type StickyColor,
+} from 'src/hive/config';
+import { ColorChangeFilter } from 'src/hive/colorChangeFilter';
 import { resolveDrop, type DropTarget } from 'src/hive/drop';
 import {
   cellKey,
@@ -31,21 +39,25 @@ import {
   type Rect,
 } from 'src/hive/grid';
 import { Spring } from 'src/hive/spring';
+import { colorSwipe } from 'src/hive/swipe';
 
 /** A sticky as stored. */
 export interface StickyData {
   id: number;
   q: number;
   r: number;
+  color: StickyColor;
 }
 
 export interface HiveCallbacks {
   /** A new sticky was dropped on a free cell. Resolves to the new sticky id. */
-  onCreate: (cell: Cell) => Promise<number>;
+  onCreate: (cell: Cell, color: StickyColor) => Promise<number>;
   /** A sticky was dropped on a cell. If another sticky is there, the two change places. */
   onMove: (id: number, cell: Cell) => Promise<void>;
   /** A sticky was dropped on the stack. */
   onDelete: (id: number) => Promise<void>;
+  /** A swipe changed the color of a sticky. */
+  onColor: (id: number, color: StickyColor) => Promise<void>;
   /** The layout changed. back is the box of the back button hex, in board pixels. */
   onLayout: (layout: { back: Rect | null }) => void;
   /**
@@ -61,6 +73,8 @@ export interface HiveCallbacks {
 const MAX_DT = 0.05;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** Slow at the start and the end, fast in the middle. t goes from 0 to 1. */
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 /** Mixes two 0xRRGGBB colors. t = 0 gives a, t = 1 gives b. */
@@ -92,18 +106,37 @@ class StickyView {
   id: number | null;
   /** The cell this sticky is at, or goes to. Null while it goes into the stack. */
   cell: Cell | null;
+  color: StickyColor;
+  /**
+   * A color set by a swipe that the database does not show yet. While set, the database data does not
+   * change the color, so an older read cannot undo the swipe for a moment.
+   */
+  localColor: StickyColor | null = null;
   removing = false;
+  /** The color change after a swipe, while it plays. */
+  private colorChange: {
+    from: StickyColor;
+    direction: 1 | -1;
+    /** 0 at the start, 1 at the end. */
+    time: number;
+    duration: number;
+  } | null = null;
+  private colorFilter: ColorChangeFilter | null = null;
+  /** True while the color filter is on the body. */
+  private colorFilterOn = false;
 
   constructor(
     readonly uid: number,
     id: number | null,
     cell: Cell | null,
+    color: StickyColor,
     at: Point,
     drawing: Drawing,
     config: HiveConfig,
   ) {
     this.id = id;
     this.cell = cell;
+    this.color = color;
     this.shadow = new Sprite(drawing.shadow);
     this.shadow.anchor.set(0.5);
     this.body = new Graphics(drawing.body);
@@ -133,9 +166,23 @@ class StickyView {
     this.y.set(point.y);
   }
 
+  /**
+   * Plays the change from the color from to the current color.
+   * direction 1 brings the new color in from the left, -1 from the right.
+   */
+  startColorChange(from: StickyColor, direction: 1 | -1, duration: number): void {
+    // A change that still plays ends at once. The new change starts from its color.
+    this.colorChange = { from, direction, time: 0, duration };
+  }
+
   /** Moves the springs. Returns true while something still moves. */
   step(dt: number): boolean {
     let moving = false;
+    if (this.colorChange) {
+      this.colorChange.time += dt / Math.max(this.colorChange.duration, 0.001);
+      if (this.colorChange.time >= 1) this.colorChange = null;
+      moving = true;
+    }
     for (const spring of [
       this.x,
       this.y,
@@ -150,8 +197,11 @@ class StickyView {
     return moving;
   }
 
-  /** at is the screen position. focusScale is the scale of this hex when fully in focus. */
-  apply(config: HiveConfig, color: number, at: Point, focusScale: number): void {
+  /**
+   * at is the screen position. focusScale is the scale of this hex when fully in focus.
+   * width is the hex width at scale 1.
+   */
+  apply(config: HiveConfig, color: number, at: Point, focusScale: number, width: number): void {
     const lift = this.lift.value;
     this.container.position.set(at.x, at.y);
     this.container.scale.set(this.displayScale(config, focusScale));
@@ -161,6 +211,40 @@ class StickyView {
     this.shadow.alpha = clamp(lift, 0, 1);
     this.shadow.visible = this.shadow.alpha > 0.001;
     this.shadow.tint = color;
+    this.body.tint = stickyColorValue(config, this.color);
+    this.applyColorChange(config, at, width);
+  }
+
+  private applyColorChange(config: HiveConfig, at: Point, width: number): void {
+    const change = this.colorChange;
+    if (!change) {
+      if (this.colorFilterOn) {
+        this.body.filters = null;
+        this.colorFilterOn = false;
+      }
+      return;
+    }
+    this.colorFilter ??= new ColorChangeFilter(config.focus.colorChange);
+    this.colorFilter.set({
+      from: stickyColorValue(config, change.from),
+      to: stickyColorValue(config, this.color),
+      direction: change.direction,
+      progress: easeInOut(Math.min(change.time, 1)),
+      centerX: at.x,
+      centerY: at.y,
+      width: width * this.container.scale.x,
+    });
+    if (!this.colorFilterOn) {
+      this.body.filters = [this.colorFilter];
+      this.colorFilterOn = true;
+    }
+  }
+
+  destroy(): void {
+    this.body.filters = null;
+    this.colorFilter?.destroy();
+    this.colorFilter = null;
+    this.container.destroy({ children: true });
   }
 
   displayScale(config: HiveConfig, focusScale: number): number {
@@ -254,7 +338,8 @@ export class HiveScene {
   /** Width the grid was fit to. */
   private gridWidth = 0;
   /** The text field that sits on the focused hex. The scene moves it. */
-  private editor: HTMLElement | null = null;
+  private editor: HTMLTextAreaElement | null = null;
+  private editorCleanup: (() => void) | null = null;
   /** uid of the sticky the editor is on. It stays set while the focus zooms out, so the editor fades with it. */
   private editorUid: number | null = null;
   private drawing: Drawing | null = null;
@@ -284,11 +369,50 @@ export class HiveScene {
     this.anchorY = new Spring(0, focus);
   }
 
-  /** Sets the text field that the scene puts on the focused hex. */
-  setEditor(editor: HTMLElement | null): void {
+  /** Sets the text field that the scene puts on the focused hex. A sideways swipe on it changes the color. */
+  setEditor(editor: HTMLTextAreaElement | null): void {
+    this.editorCleanup?.();
+    this.editorCleanup = null;
     this.editor = editor;
+    if (editor) this.editorCleanup = this.listenForEditorSwipe(editor);
     this.sizeEditor();
     this.wake();
+  }
+
+  /** The text field covers most of the focused hex, so its presses are checked for a color swipe too. */
+  private listenForEditorSwipe(editor: HTMLTextAreaElement): () => void {
+    let press: PressState | null = null;
+    const onDown = (event: PointerEvent) => {
+      if (!event.isPrimary) return;
+      press = {
+        pointerId: event.pointerId,
+        start: { x: event.clientX, y: event.clientY },
+        startTime: event.timeStamp,
+      };
+    };
+    const onUp = (event: PointerEvent) => {
+      if (press?.pointerId !== event.pointerId) return;
+      const { start, startTime } = press;
+      press = null;
+      // A mouse drag that selects text is not a swipe.
+      if (editor.selectionStart !== editor.selectionEnd) return;
+      this.swipeColor(
+        event.clientX - start.x,
+        event.clientY - start.y,
+        event.timeStamp - startTime,
+      );
+    };
+    const onCancel = (event: PointerEvent) => {
+      if (press?.pointerId === event.pointerId) press = null;
+    };
+    editor.addEventListener('pointerdown', onDown);
+    editor.addEventListener('pointerup', onUp);
+    editor.addEventListener('pointercancel', onCancel);
+    return () => {
+      editor.removeEventListener('pointerdown', onDown);
+      editor.removeEventListener('pointerup', onUp);
+      editor.removeEventListener('pointercancel', onCancel);
+    };
   }
 
   /** Shows the back button as pressed or not. */
@@ -344,6 +468,8 @@ export class HiveScene {
     this.destroyed = true;
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
+    this.editorCleanup?.();
+    this.editorCleanup = null;
     if (!this.ready) return;
     this.ready = false;
     this.app.ticker.remove(this.update);
@@ -366,6 +492,8 @@ export class HiveScene {
         continue;
       }
       byId.delete(view.id);
+      if (view.localColor === data.color) view.localColor = null;
+      if (view.localColor === null) view.color = data.color;
       const cell = { q: data.q, r: data.r };
       if (this.drag?.view === view || (view.cell && sameCell(view.cell, cell))) continue;
       view.cell = cell;
@@ -379,10 +507,11 @@ export class HiveScene {
         (v) => v.id === null && !v.removing && v.cell !== null && sameCell(v.cell, cell),
       );
       if (pending) {
+        // Keep the color of the view. A swipe can change it before the new sticky is saved.
         pending.id = data.id;
         continue;
       }
-      const view = this.addView(data.id, cell, cellToPoint(this.layout, cell));
+      const view = this.addView(data.id, cell, data.color, cellToPoint(this.layout, cell));
       view.scale.set(this.config.sticky.hiddenScale);
       view.alpha.set(0);
       view.scale.target = 1;
@@ -401,9 +530,9 @@ export class HiveScene {
     return undefined;
   }
 
-  private addView(id: number | null, cell: Cell | null, at: Point): StickyView {
+  private addView(id: number | null, cell: Cell | null, color: StickyColor, at: Point): StickyView {
     if (!this.drawing) throw new Error('Hive drawing is not ready');
-    const view = new StickyView(this.nextUid++, id, cell, at, this.drawing, this.config);
+    const view = new StickyView(this.nextUid++, id, cell, color, at, this.drawing, this.config);
     this.views.set(view.uid, view);
     this.stickyLayer.addChild(view.container);
     this.applyView(view);
@@ -412,7 +541,7 @@ export class HiveScene {
 
   private applyView(view: StickyView): void {
     const at = this.project({ x: view.x.value, y: view.y.value });
-    view.apply(this.config, this.colors.shadow, at, this.focusScale);
+    view.apply(this.config, this.colors.shadow, at, this.focusScale, hexWidth(this.layout.radius));
   }
 
   private removeView(view: StickyView, to: Point): void {
@@ -497,13 +626,14 @@ export class HiveScene {
   }
 
   /**
-   * The focused hex grows until it is sideMargin from the left and right screen edges.
+   * The focused hex grows until it is sideMargin from the left and right screen edges, but not wider than maxWidth.
    * The space between cell centers grows just enough that the big hex and a normal neighbor keep the normal gap.
    */
   private updateFocusGeometry(width: number, rect: Rect): void {
     const { radius, spacing } = this.layout;
-    const { sideMargin } = this.config.focus;
-    this.focusScale = Math.max(1, (width - 2 * sideMargin) / hexWidth(radius));
+    const { sideMargin, maxWidth } = this.config.focus;
+    const targetWidth = Math.min(width - 2 * sideMargin, maxWidth);
+    this.focusScale = Math.max(1, targetWidth / hexWidth(radius));
     const bigRadius = radius * this.focusScale;
     // Neighbor centers are spacing * sqrt3 apart. The gap is that minus the two apothems (radius * sqrt3 / 2).
     // spacing - radius keeps the normal gap.
@@ -560,10 +690,9 @@ export class HiveScene {
     const rounded = corners.map((p) => ({ ...p, radius: cornerRadius }));
 
     const old = this.drawing;
-    const body = new GraphicsContext().roundShape(rounded, cornerRadius).fill(c.sticky);
-    const cell = new GraphicsContext()
-      .roundShape(rounded, cornerRadius)
-      .fill({ color: c.ghost, alpha: 1 });
+    // Drawn white so the tint gives each sticky its color.
+    const body = new GraphicsContext().roundShape(rounded, cornerRadius).fill(0xffffff);
+    const cell = new GraphicsContext().roundShape(rounded, cornerRadius).fill(0xffffff);
     const drawing: Drawing = {
       body,
       cell,
@@ -655,7 +784,7 @@ export class HiveScene {
       if (view.step(dt)) moving = true;
       if (view.removing && view.alpha.atRest && view.scale.atRest) {
         this.views.delete(view.uid);
-        view.container.destroy({ children: true });
+        view.destroy();
         continue;
       }
       this.applyView(view);
@@ -759,7 +888,7 @@ export class HiveScene {
     let origin: Cell | null = null;
     const cell = pointToCell(this.layout, point);
     if (sameCell(cell, STACK_CELL)) {
-      view = this.addView(null, null, this.stackPoint);
+      view = this.addView(null, null, randomStickyColor(), this.stackPoint);
     } else {
       if (!this.cellKeys.has(cellKey(cell))) return;
       view = this.findView(
@@ -876,6 +1005,7 @@ export class HiveScene {
       this.unfocus();
       return;
     }
+    if (this.swipeColor(dx, dy, event.timeStamp - press.startTime)) return;
     const { tapSlop, tapMaxMs } = this.config.press;
     if (Math.hypot(dx, dy) > tapSlop || event.timeStamp - press.startTime > tapMaxMs) return;
     const view = this.stickyAt(point);
@@ -894,6 +1024,38 @@ export class HiveScene {
       if (!best || view.container.zIndex > best.container.zIndex) best = view;
     }
     return best;
+  }
+
+  /**
+   * Changes the color of the focused sticky if the move was a color swipe: left to the previous color,
+   * right to the next. Returns true if it was a swipe.
+   */
+  private swipeColor(dx: number, dy: number, ms: number): boolean {
+    const view = this.focusedView();
+    if (!view || view.removing) return false;
+    const step = colorSwipe(dx, dy, ms, this.config.focus.colorSwipe);
+    if (step === 0) return false;
+    const color = stepStickyColor(view.color, step);
+    // A swipe to the left brings the new color in from the right.
+    view.startColorChange(view.color, step === -1 ? -1 : 1, this.config.focus.colorChange.duration);
+    view.color = color;
+    view.localColor = color;
+    // A new sticky without an id yet saves the color when its id comes (see drop).
+    if (view.id !== null) this.saveColor(view, view.id, color);
+    this.wake();
+    return true;
+  }
+
+  private saveColor(view: StickyView, id: number, color: StickyColor): void {
+    this.callbacks.onColor(id, color).catch((error: unknown) => {
+      console.error('Could not save sticky color', error);
+      if (view.localColor !== color) return;
+      // Show the stored color again.
+      view.localColor = null;
+      const stored = this.data.find((data) => data.id === id);
+      if (stored) view.color = stored.color;
+      this.wake();
+    });
   }
 
   // Focus
@@ -955,6 +1117,7 @@ export class HiveScene {
         this.ghostX.set(p.x);
         this.ghostY.set(p.y);
       }
+      this.ghost.tint = stickyColorValue(this.config, view.color);
       this.ghostX.target = p.x;
       this.ghostY.target = p.y;
       this.ghostAlpha.target = this.config.ghost.alpha;
@@ -1031,10 +1194,14 @@ export class HiveScene {
         view.cell = target.cell;
         view.moveTo(cellToPoint(this.layout, target.cell));
         if (!origin) {
-          const created = this.callbacks.onCreate(target.cell);
+          const created = this.callbacks.onCreate(target.cell, view.color);
+          const createdColor = view.color;
           created.then(
             (newId) => {
-              if (!view.removing) view.id = newId;
+              if (view.removing) return;
+              view.id = newId;
+              // The color was swiped before the sticky was saved.
+              if (view.color !== createdColor) this.saveColor(view, newId, view.color);
             },
             (error: unknown) => {
               console.error('Could not create sticky', error);

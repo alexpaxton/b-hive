@@ -4,6 +4,7 @@ import {
   deleteSticky,
   listStickies,
   moveSticky,
+  setStickyColor,
   setStickyText,
   type Sticky,
 } from 'src/db/db';
@@ -74,9 +75,10 @@ export function HiveScreen() {
       }
     };
     const callbacks: HiveCallbacks = {
-      onCreate: (cell) => resync(addSticky(cell.q, cell.r)),
+      onCreate: (cell, color) => resync(addSticky(cell.q, cell.r, color)),
       onMove: (id, cell) => resync(moveSticky(id, cell.q, cell.r)),
       onDelete: (id) => resync(deleteSticky(id)),
+      onColor: (id, color) => resync(setStickyColor(id, color)),
       onLayout: ({ back }) => {
         setBackBox(back);
       },
